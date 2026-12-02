@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { BRAIN_ID, type AgentInfo, type TokenCount, type UsageDay, type UsageLimit, type UsageSnapshot } from '@shared/types'
+import { BRAIN_ID, type AgentInfo, type PremiumAudit, type TokenCount, type UsageDay, type UsageLimit, type UsageSnapshot } from '@shared/types'
 import { useStore } from '../store'
 import { TasksSection } from './TaskTimer'
 
@@ -86,10 +86,22 @@ function untilReset(resetsAt: number, now: number, estimated = false): string {
 }
 
 /** Premium requests by agent; older days only have the total, which goes to the brain. */
+/** Premium requests of a day: what the quota rose when it was followed, else the per-run figure. */
+function dayPremium(day: UsageDay | undefined): number {
+  return day?.premiumMeasured ?? day?.premiumRequests ?? 0
+}
+
+/**
+ * Premium requests by agent. The split comes from the runs and is scaled to the
+ * day's real total; older days only have the total, which goes to the brain.
+ */
 function premiumOf(day: UsageDay | undefined): Record<string, number> {
   if (!day) return {}
-  if (day.premiumByAgent && Object.keys(day.premiumByAgent).length) return day.premiumByAgent
-  return day.premiumRequests ? { [BRAIN_ID]: day.premiumRequests } : {}
+  const total = dayPremium(day)
+  const split = day.premiumByAgent ?? {}
+  const sum = Object.values(split).reduce((a, b) => a + b, 0)
+  if (sum > 0) return Object.fromEntries(Object.entries(split).map(([id, v]) => [id, (v / sum) * total]))
+  return total ? { [BRAIN_ID]: total } : {}
 }
 
 function premiumFor(day: UsageDay | undefined, series: Series, own: Set<string>): number {
@@ -168,6 +180,44 @@ function Meter({ limit, now }: { limit: UsageLimit; now: number }) {
   )
 }
 
+/** Last Copilot runs: what each one spent according to the quota, against the estimate. */
+function PremiumAuditTable({ audit }: { audit: PremiumAudit[] }) {
+  return (
+    <details className="usage-table">
+      <summary>Gasto por encargo (últimos {audit.length})</summary>
+      <table>
+        <thead>
+          <tr>
+            <th>Cuándo</th>
+            <th>Origen</th>
+            <th>Modelo</th>
+            <th title="Lo que bajó la cuota de GitHub durante el encargo">Real</th>
+            <th title="Multiplicador de las llamadas facturables">Estimado</th>
+          </tr>
+        </thead>
+        <tbody>
+          {audit.map((a) => (
+            <tr key={a.ts}>
+              <th>
+                {new Date(a.ts).toLocaleString('es', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                {a.failed ? ' · falló' : ''}
+              </th>
+              <td>{a.source}</td>
+              <td>{a.model ?? '—'}</td>
+              <td>{a.real !== undefined ? formatPremium(a.real) : '—'}</td>
+              <td>{formatPremium(a.estimate)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="modal-note">
+        «Real» es lo que subió el contador de GitHub entre el principio y el final del encargo. Si GitHub apunta el cargo
+        más tarde, aparece como 0 aquí pero sí se suma al día (los días siguen la cuota en cada lectura).
+      </p>
+    </details>
+  )
+}
+
 /** Copilot's monthly count covers the whole account; say how much of it was this app. */
 function PremiumSplit({ usage }: { usage: UsageSnapshot }) {
   const limit = usage.limits.find((l) => l.id === 'premium')
@@ -177,7 +227,7 @@ function PremiumSplit({ usage }: { usage: UsageSnapshot }) {
   const reset = limit.resetsAt ? new Date(limit.resetsAt) : undefined
   const start = reset ? new Date(reset.getFullYear(), reset.getMonth() - 1, reset.getDate()) : undefined
   const from = start ? dayKey(start) : ''
-  const app = usage.days.filter((d) => d.date >= from).reduce((sum, d) => sum + (d.premiumRequests ?? 0), 0)
+  const app = usage.days.filter((d) => d.date >= from).reduce((sum, d) => sum + dayPremium(d), 0)
   const outside = Math.max(0, counts.used - app)
   return (
     <p className="modal-note">
@@ -349,7 +399,7 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
     const inRange = dates.flatMap((date) => byDate.get(date) ?? [])
     const series = buildSeries(agents, inRange)
     const own = new Set(series.map((s) => s.id))
-    const premium = inRange.reduce((sum, d) => sum + (d.premiumRequests ?? 0), 0)
+    const premium = inRange.reduce((sum, d) => sum + dayPremium(d), 0)
     // Copilot users care about premium requests first; switch only if there is something to show.
     const metric: Metric = premium > 0 ? (metricChoice ?? (provider === 'copilot' ? 'premium' : 'tokens')) : 'tokens'
     const valueFor = (day: UsageDay | undefined, s: Series): number =>
@@ -390,7 +440,7 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
       runs: (picked ? tableDays : inRange).reduce((sum, d) => sum + d.runs, 0),
       cost: inRange.reduce((sum, d) => sum + d.costUsd, 0),
       premium,
-      tablePremium: tableDays.some((d) => (d.premiumRequests ?? 0) > 0)
+      tablePremium: tableDays.some((d) => dayPremium(d) > 0)
     }
   }, [usage, agents, range, metricChoice, provider, selected])
   const format = view.metric === 'premium' ? formatPremium : compact
@@ -415,6 +465,7 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
         </section>
 
         <section>
+          {usage?.premiumAudit?.length ? <PremiumAuditTable audit={usage.premiumAudit} /> : null}
           <h3 className="usage-h3">Tareas</h3>
           <TasksSection />
         </section>

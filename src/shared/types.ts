@@ -254,6 +254,8 @@ export interface UsageDay {
   premiumRequests?: number
   /** Premium requests by agent id; an estimate that adds up to `premiumRequests`. */
   premiumByAgent?: Record<string, number>
+  /** Rise of the account's premium count seen that day (Copilot quota readings): the real figure. */
+  premiumMeasured?: number
   /** Tokens per agent id (the brain included). */
   agents: Record<string, TokenCount>
 }
@@ -283,6 +285,20 @@ export interface UsageSnapshot {
   plan?: string
   /** Provider the limits were read from. */
   limitsProvider?: ProviderId
+  /** Last Copilot runs: estimated against measured premium requests, newest first. */
+  premiumAudit?: PremiumAudit[]
+}
+
+/** What one Copilot run spent, as estimated and as the quota measured it. */
+export interface PremiumAudit {
+  ts: number
+  source: 'chat' | 'automatización'
+  model?: string
+  /** Model multiplier of the billed calls. */
+  estimate: number
+  /** Change in the quota around the run; undefined when it could not be read. */
+  real?: number
+  failed?: boolean
 }
 
 /** Thought ids of automation robots in the office: `auto:<id>`. */

@@ -85,6 +85,8 @@ export interface RunResult {
   resumeLost?: boolean
   /** Name of the no-cost model used for a `cheap` run. */
   cheapModel?: string
+  /** Copilot: estimated and measured premium requests of this run. */
+  premiumAudit?: { model?: string; estimate: number; real?: number }
 }
 
 export interface BrainProvider {

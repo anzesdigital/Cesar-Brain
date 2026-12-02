@@ -298,6 +298,33 @@ describe('usage', () => {
     expect(reloaded.snapshot().days[1].costUsd).toBeCloseTo(0.7)
   })
 
+  it('follows the Copilot quota: each rise goes to the day it was seen', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'uso-'))
+    let now = new Date(2026, 11, 1, 10)
+    const store = new UsageStore(join(dir, 'usage.json'), () => now)
+    const reset = new Date(2027, 0, 1).getTime()
+    // The first reading is only the starting point.
+    await store.observeQuota(500, reset)
+    await store.observeQuota(503, reset)
+    // A charge GitHub books late still lands on the day it shows up.
+    now = new Date(2026, 11, 2, 9)
+    await store.observeQuota(538, reset)
+    await store.observeQuota(538, reset)
+    let days = store.snapshot().days
+    expect(days.map((d) => [d.date, d.premiumMeasured])).toEqual([
+      ['2026-12-01', 3],
+      ['2026-12-02', 35]
+    ])
+    // New cycle: the count starts again from zero.
+    now = new Date(2027, 0, 1, 9)
+    await store.observeQuota(4, new Date(2027, 1, 1).getTime())
+    days = store.snapshot().days
+    expect(days[days.length - 1]).toMatchObject({ date: '2027-01-01', premiumMeasured: 4 })
+
+    await store.addAudit({ ts: 1, source: 'chat', model: 'gpt-x', estimate: 1, real: 3 })
+    expect(store.snapshot().premiumAudit?.[0]).toMatchObject({ model: 'gpt-x', real: 3 })
+  })
+
   it('reads the single session of older usage files', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'uso-'))
     const file = join(dir, 'usage.json')

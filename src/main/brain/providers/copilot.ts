@@ -345,6 +345,19 @@ export class CopilotProvider implements BrainProvider {
   }
 
   private client?: Promise<CopilotClient>
+  /** Every premium count read from the quota (the usage store follows its rises). */
+  onQuota?: (used: number, resetsAt?: number) => void
+
+  private seen(snapshot: QuotaSnapshot | undefined | null): void {
+    if (!snapshot || typeof snapshot.usedRequests !== 'number') return
+    const reset =
+      typeof snapshot.resetDateEpochMs === 'number'
+        ? snapshot.resetDateEpochMs
+        : snapshot.resetDate
+          ? Date.parse(snapshot.resetDate)
+          : undefined
+    this.onQuota?.(snapshot.usedRequests, Number.isFinite(reset) ? reset : undefined)
+  }
   private models?: { at: number; list: ModelInfo[] }
   /** Session id -> model it used before a cheap turn switched it (only when no brain model is configured). */
   private modelBeforeCheap = new Map<string, string>()
@@ -359,6 +372,7 @@ export class CopilotProvider implements BrainProvider {
         quotaLogged = true
         console.info('[copilot cuota]', JSON.stringify(snapshot))
       }
+      this.seen(snapshot)
       return { ...quotaToLimit(snapshot), plan: 'Copilot' }
     } catch {
       return undefined
@@ -438,6 +452,7 @@ export class CopilotProvider implements BrainProvider {
     let before: QuotaSnapshot | undefined
     let after: QuotaSnapshot | undefined
     let cheap: FreeModel | undefined
+    let usedModel: string | undefined
     try {
       const client = await this.getClient()
       const onRequest: PermissionHandler = async (request) => {
@@ -541,11 +556,16 @@ export class CopilotProvider implements BrainProvider {
       } else {
         text = translator.finalText
       }
-      after = await this.readQuota(client, sink, session)
     } catch (err) {
       failed = true
       text = req.signal.aborted ? 'Detenido.' : `Error: ${(err as Error).message}`
     } finally {
+      // Failed and stopped runs may have spent too: read the quota (and the model) in every case.
+      if (session) {
+        const client = await this.getClient().catch(() => undefined)
+        if (client) after = await this.readQuota(client, sink, session).catch(() => undefined)
+        usedModel = (await withTimeout(session.rpc.model.getCurrent(), 2000).catch(() => undefined))?.modelId
+      }
       await session?.disconnect().catch(() => undefined)
     }
     // The real spend is the change in the allowance (same source before and after);
@@ -563,7 +583,8 @@ export class CopilotProvider implements BrainProvider {
       premiumRequests: premium,
       premiumByAgent: splitPremium(translator.premiumByAgent, premium, solo?.info.id ?? BRAIN_ID),
       ...(resumeLost ? { resumeLost } : {}),
-      ...(cheap ? { cheapModel: cheap.name } : {})
+      ...(cheap ? { cheapModel: cheap.name } : {}),
+      premiumAudit: { model: usedModel, estimate: translator.premium, ...(real !== undefined ? { real } : {}) }
     }
   }
 
@@ -576,6 +597,7 @@ export class CopilotProvider implements BrainProvider {
         quotaLogged = true
         console.info('[copilot cuota]', JSON.stringify(snapshot))
       }
+      this.seen(snapshot)
       return snapshot ?? undefined
     } catch {
       return undefined
@@ -596,6 +618,7 @@ export class CopilotProvider implements BrainProvider {
           quotaLogged = true
           console.info('[copilot cuota cuenta]', JSON.stringify(snapshot))
         }
+        this.seen(snapshot)
         // Not the same source as the reading before the run: do not use it for the spend.
         if (snapshot) {
           const { limits, available } = quotaToLimit(snapshot)

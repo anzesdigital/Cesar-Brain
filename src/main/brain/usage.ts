@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { ProviderId, TokenCount, UsageDay, UsageLimit, UsageSnapshot } from '@shared/types'
+import type { PremiumAudit, ProviderId, TokenCount, UsageDay, UsageLimit, UsageSnapshot } from '@shared/types'
 
 const KEEP_DAYS = 90
 
@@ -142,7 +142,12 @@ interface UsageData {
   sessions?: Record<string, number>
   /** Older files kept only the last session. */
   session?: { id: string; costUsd: number }
+  /** Last premium count read from the Copilot quota, and when that cycle resets. */
+  quota?: { used: number; resetsAt?: number }
+  premiumAudit?: PremiumAudit[]
 }
+
+const KEEP_AUDIT = 100
 
 /** Sessions whose running cost is remembered. */
 const KEEP_SESSIONS = 200
@@ -169,9 +174,35 @@ export class UsageStore {
   }
 
   snapshot(): UsageSnapshot {
-    const { limits, limitsAt, limitsAvailable, plan, limitsProvider } = this.data
+    const { limits, limitsAt, limitsAvailable, plan, limitsProvider, premiumAudit } = this.data
     const days = Object.values(this.data.days).sort((a, b) => a.date.localeCompare(b.date))
-    return { days, limits, limitsAt, limitsAvailable, plan, limitsProvider }
+    return { days, limits, limitsAt, limitsAvailable, plan, limitsProvider, premiumAudit }
+  }
+
+  /**
+   * A reading of the Copilot premium count. Whatever rose since the previous
+   * reading is added to today, so the days add up to what GitHub counts, even
+   * when it books a charge late. A drop means a new cycle: it counts from zero.
+   */
+  async observeQuota(used: number, resetsAt?: number): Promise<void> {
+    const last = this.data.quota
+    this.data.quota = { used, resetsAt }
+    if (last) {
+      const newCycle = used < last.used || (last.resetsAt !== undefined && this.now().getTime() >= last.resetsAt)
+      const rise = newCycle ? used : used - last.used
+      if (rise > 0) {
+        const date = dayKey(this.now())
+        const day = this.data.days[date] ?? { date, runs: 0, costUsd: 0, agents: {} }
+        day.premiumMeasured = (day.premiumMeasured ?? 0) + rise
+        this.data.days[date] = day
+      }
+    }
+    await this.save()
+  }
+
+  async addAudit(entry: PremiumAudit): Promise<void> {
+    this.data.premiumAudit = [entry, ...(this.data.premiumAudit ?? [])].slice(0, KEEP_AUDIT)
+    await this.save()
   }
 
   /**

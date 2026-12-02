@@ -82,9 +82,10 @@ let automations: AutomationManager | undefined
 let jobs: JobManager | undefined
 let customSound: string | undefined
 
+const copilotProvider = new CopilotProvider()
 const providers: Record<ProviderId, BrainProvider> = {
   claude: new ClaudeProvider(() => apiKey),
-  copilot: new CopilotProvider()
+  copilot: copilotProvider
 }
 
 function send(channel: string, payload: unknown): void {
@@ -273,6 +274,8 @@ async function main(): Promise<void> {
   await usage.load()
   const tasks = new TaskStore(join(app.getPath('userData'), 'tasks.json'))
   await tasks.load()
+  // Every Copilot quota reading feeds the days with what really rose.
+  copilotProvider.onQuota = (used, resetsAt) => void usage.observeQuota(used, resetsAt).catch(() => undefined)
   /** Reads the plan limits outside a run when the provider can (free); at most every 30 s. */
   let limitsReadAt = 0
   const refreshLimits = async (): Promise<void> => {
@@ -376,6 +379,9 @@ async function main(): Promise<void> {
               result.premiumRequests,
               result.premiumByAgent
             )
+            if (result.premiumAudit) {
+              await usage.addAudit({ ts: Date.now(), source: 'automatización', failed: result.failed, ...result.premiumAudit })
+            }
             send('usage', usage.snapshot())
           }
         },

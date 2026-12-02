@@ -208,6 +208,9 @@ export class BrainOrchestrator {
       )
       this.events.usage(this.config.usage.snapshot())
       await this.config.onRunUsage?.({ tokens: result.tokens, premium: result.premiumRequests, costUsd })
+      if (result.premiumAudit) {
+        await this.config.usage.addAudit({ ts: Date.now(), source: 'chat', failed: result.failed, ...result.premiumAudit })
+      }
     } catch (err) {
       console.warn('[uso]', err)
     }
