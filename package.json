@@ -1,6 +1,6 @@
 {
   "name": "cesar-brain",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Cerebro multi-agente de escritorio con oficina pixel art",
   "main": "./out/main/index.js",
   "type": "module",
