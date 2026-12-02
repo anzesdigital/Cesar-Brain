@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Notification, type BrowserWindow } from 'electron'
-import type { ChatMessage, NotificationSettings, PermissionRequest } from '@shared/types'
+import type { ChatMessage, JobInfo, NotificationSettings, PermissionRequest } from '@shared/types'
 import { classifyMessage, findCustomSound, permissionAlert, shouldAlert } from './alerts'
 
 export interface NotifierDeps {
@@ -27,6 +27,13 @@ export class Notifier {
     if (message.role !== 'brain') return
     const { title, body } = classifyMessage(message)
     void this.alert(title, body)
+  }
+
+  /** A background job finished. */
+  job(job: JobInfo, headline: string): void {
+    if (job.status === 'stopped') return
+    const ok = job.status === 'ok'
+    void this.alert(`${ok ? '✓' : '✗'} ${job.label}`, `${ok ? 'Terminó' : 'Falló'}: ${headline}`)
   }
 
   test(): Promise<void> {

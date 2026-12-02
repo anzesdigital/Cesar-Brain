@@ -58,7 +58,16 @@ const api: BrainApi = {
   pickNotificationSound: () => ipcRenderer.invoke('notifications:pick-sound'),
   testNotification: () => ipcRenderer.invoke('notifications:test'),
   setBadge: (dataUrl, count) => ipcRenderer.invoke('badge:set', dataUrl, count),
-  onNotifySound: on('notify-sound')
+  onNotifySound: on('notify-sound'),
+  listJobs: () => ipcRenderer.invoke('jobs:list'),
+  stopJob: (id) => ipcRenderer.invoke('jobs:stop', id),
+  dismissJob: (id) => ipcRenderer.invoke('jobs:dismiss', id),
+  setJobAuto: (id, auto) => ipcRenderer.invoke('jobs:auto', id, auto),
+  attachJob: (id) => ipcRenderer.invoke('jobs:attach', id),
+  openJobLog: (id) => ipcRenderer.invoke('jobs:open-log', id),
+  setJobSettings: (settings) => ipcRenderer.invoke('jobs:settings', settings),
+  onJob: on('job'),
+  onJobRemoved: on('job-removed')
 }
 
 contextBridge.exposeInMainWorld('brain', api)

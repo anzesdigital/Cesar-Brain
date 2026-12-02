@@ -4,12 +4,22 @@ import type {
   AppStatus,
   AutomationInfo,
   ChatMessage,
+  JobInfo,
   PermissionRequest,
   ThoughtEvent,
   UsageSnapshot
 } from '@shared/types'
 
 const HISTORY_LIMIT = 50
+
+/** A job result waiting in the input bar to go with the next message. */
+export interface JobAttachment {
+  id: string
+  label: string
+  /** Pill text, e.g. "✗ 3 de 120 tests fallan". */
+  title: string
+  text: string
+}
 
 interface State {
   agents: AgentInfo[]
@@ -23,6 +33,16 @@ interface State {
   status?: AppStatus
   usage?: UsageSnapshot
   automations: AutomationInfo[]
+  /** Background jobs of the active conversation. */
+  jobs: JobInfo[]
+  jobAttachments: JobAttachment[]
+  setJobs(jobs: JobInfo[]): void
+  /** Adds or replaces a job (ignored if it belongs to another conversation). */
+  upsertJob(job: JobInfo): void
+  removeJob(id: string): void
+  addJobAttachment(attachment: JobAttachment): void
+  removeJobAttachment(id: string): void
+  clearJobAttachments(): void
   /** Automations panel open; `automationFocus` is the one shown. */
   automationsOpen: boolean
   automationFocus?: string
@@ -57,6 +77,20 @@ export const useStore = create<State>((set) => ({
   permissions: [],
   automations: [],
   automationsOpen: false,
+  jobs: [],
+  jobAttachments: [],
+  setJobs: (jobs) => set({ jobs }),
+  upsertJob: (job) =>
+    set((s) => {
+      if (s.status && job.conversationId !== s.status.conversation.id) return {}
+      const exists = s.jobs.some((j) => j.id === job.id)
+      return { jobs: exists ? s.jobs.map((j) => (j.id === job.id ? job : j)) : [...s.jobs, job] }
+    }),
+  removeJob: (id) => set((s) => ({ jobs: s.jobs.filter((j) => j.id !== id) })),
+  addJobAttachment: (a) =>
+    set((s) => ({ jobAttachments: [...s.jobAttachments.filter((x) => x.id !== a.id), a] })),
+  removeJobAttachment: (id) => set((s) => ({ jobAttachments: s.jobAttachments.filter((x) => x.id !== id) })),
+  clearJobAttachments: () => set({ jobAttachments: [] }),
   setAutomations: (automations) => set({ automations }),
   openAutomations: (automationFocus) => set((s) => ({ automationsOpen: true, automationFocus: automationFocus ?? s.automationFocus })),
   closeAutomations: () => set({ automationsOpen: false }),

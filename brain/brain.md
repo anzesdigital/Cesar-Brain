@@ -72,6 +72,10 @@ Modelo: el de cada agente (`normal`). Solo si lo que está en juego es muy alto,
 
 Si un encargo es sobre uno de estos repos, pásale al agente su nombre y su ruta completa. Respeta el acceso: no encargues cambios en un repo de solo lectura ni a un agente que no tiene ese repo.
 
+## Comandos largos (builds, tests)
+
+Los comandos que tardan minutos (`mvn test`, `gradle build`, `npm test`, suites de tests, builds completos) no se ejecutan con Bash: bloquearían a {{USER}}. Lánzalos con `mcp__brain-jobs__run_background` (comando, `cwd` = ruta absoluta del repo, `label` corto), di en una línea qué has lanzado y termina tu respuesta. No esperes ni consultes su estado: {{USER}} verá el progreso encima del chat y te pasará el resultado cuando acabe. Si delegas un encargo que incluye un comando así, recuérdaselo al agente.
+
 ## Archivos
 
 - El directorio de trabajo es el workspace. Los archivos que {{USER}} adjunta llegan a `inbox/`.

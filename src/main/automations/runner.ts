@@ -42,7 +42,14 @@ export interface CommandResult {
 }
 
 /** Runs one command line in a shell (PowerShell on Windows), with a timeout. */
-export function runCommand(command: string, cwd: string, timeoutMs: number, signal: AbortSignal): Promise<CommandResult> {
+export function runCommand(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+  signal: AbortSignal,
+  /** Every chunk of output as it arrives (background jobs keep the full log). */
+  onData?: (chunk: string) => void
+): Promise<CommandResult> {
   return new Promise((done) => {
     const windows = process.platform === 'win32'
     const child = windows
@@ -55,7 +62,9 @@ export function runCommand(command: string, cwd: string, timeoutMs: number, sign
     let finished = false
     let reason = ''
     const collect = (chunk: Buffer): void => {
-      output = tail(output + chunk.toString('utf8'), OUTPUT_LIMIT * 2)
+      const text = chunk.toString('utf8')
+      output = tail(output + text, OUTPUT_LIMIT * 2)
+      onData?.(text)
     }
     child.stdout?.on('data', collect)
     child.stderr?.on('data', collect)

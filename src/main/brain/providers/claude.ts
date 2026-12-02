@@ -2,14 +2,18 @@ import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import {
+  createSdkMcpServer,
   query,
+  tool,
   type AgentDefinition,
+  type HookCallbackMatcher,
   type McpServerConfig,
   type Options,
   type PreToolUseHookInput,
   type Query,
   type SDKMessage
 } from '@anthropic-ai/claude-agent-sdk'
+import { z } from 'zod'
 import { BRAIN_ID, type ProviderAuth } from '@shared/types'
 import { resolveModel, type AppConfig } from '../../config'
 import { delegationGuide, tierModels } from './guide'
@@ -32,6 +36,15 @@ const CLAUDE_TOOL_MODELS = new Set(['haiku', 'sonnet', 'opus', 'fable'])
 const LIMITS_TIMEOUT_MS = 5000
 const MAIN_STREAM = 'main'
 
+/** In-process MCP server with the background job tools. */
+export const JOBS_SERVER = 'brain-jobs'
+export const RUN_BACKGROUND_TOOL = `mcp__${JOBS_SERVER}__run_background`
+export const JOB_STATUS_TOOL = `mcp__${JOBS_SERVER}__job_status`
+const JOB_TOOLS = [RUN_BACKGROUND_TOOL, JOB_STATUS_TOOL]
+export const LONG_COMMAND_REASON =
+  `Este comando tarda mucho y bloquearía al Cerebro. Lánzalo con la herramienta ${RUN_BACKGROUND_TOOL} ` +
+  '(mismo comando, cwd = la carpeta donde se ejecuta, label corto) y termina tu respuesta: el usuario recibirá el resultado al acabar.'
+
 interface ToolUseBlock {
   type: 'tool_use'
   id: string
@@ -45,15 +58,17 @@ export function toClaudeMcp(server: McpServer): McpServerConfig {
 }
 
 /** agent.md -> Claude Agent SDK definition. */
-export function toClaudeAgent(agent: AgentRecord, model: string | undefined): AgentDefinition {
+export function toClaudeAgent(agent: AgentRecord, model: string | undefined, jobs = false): AgentDefinition {
   const { spec } = agent
   const definition: AgentDefinition = { description: spec.description, prompt: spec.prompt }
+  // Agents that may run commands may also run them in the background.
+  const withJobs = jobs && (!spec.tools || spec.tools.includes('Bash'))
   if (spec.tools) {
     const tools = spec.tools.flatMap((t) => (t === 'Bash' ? ['Bash', 'PowerShell'] : [t]))
     // `mcp__server` stands for every tool of that server.
-    definition.tools = [...tools, ...spec.mcp.map((s) => `mcp__${s}`)]
+    definition.tools = [...tools, ...spec.mcp.map((s) => `mcp__${s}`), ...(withJobs ? JOB_TOOLS : [])]
   }
-  if (spec.mcp.length) definition.mcpServers = spec.mcp
+  if (spec.mcp.length) definition.mcpServers = withJobs ? [...spec.mcp, JOBS_SERVER] : spec.mcp
   if (model) definition.model = model
   return definition
 }
@@ -76,6 +91,8 @@ class ClaudeRun {
   private current?: Query
   private sessionId?: string
   private cost?: number
+  /** run_background command -> agent that asked for it (set when it is authorized). */
+  private jobCallers = new Map<string, string>()
 
   /** Who speaks on the main stream: the brain, or the agent of a solo run. */
   private root: string
@@ -124,15 +141,19 @@ class ClaudeRun {
     // answers before they finish.
     env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS = '1'
     const trusted = [...[...req.mcp.trusted].map((s) => `mcp__${s}`), ...req.mcp.trustedTools]
+    const jobs = Boolean(this.sink.startJob)
 
     const options: Options = {
       abortController: abort,
       cwd: req.workspaceDir,
       systemPrompt: req.systemPrompt,
       agents: Object.fromEntries(
-        req.agents.map((a) => [a.info.id, toClaudeAgent(a, resolveModel(req.config, 'claude', a.spec.model))])
+        req.agents.map((a) => [a.info.id, toClaudeAgent(a, resolveModel(req.config, 'claude', a.spec.model), jobs)])
       ),
-      mcpServers: Object.fromEntries(Object.entries(req.mcp.servers).map(([name, s]) => [name, toClaudeMcp(s)])),
+      mcpServers: {
+        ...Object.fromEntries(Object.entries(req.mcp.servers).map(([name, s]) => [name, toClaudeMcp(s)])),
+        ...(jobs ? { [JOBS_SERVER]: this.jobsServer() } : {})
+      },
       allowedTools: ['Agent', 'WebSearch', 'WebFetch', ...trusted],
       // Do not inherit the user's Claude Code settings, hooks or plugins.
       settingSources: [],
@@ -143,7 +164,11 @@ class ClaudeRun {
       env,
       canUseTool: async (toolName, input, ctx) => {
         const agentId = this.toolOwners.get(ctx.toolUseID) ?? this.root
-        const result = await this.sink.authorize(agentId, toolName, input, ctx.signal)
+        if (toolName === JOB_STATUS_TOOL) return { behavior: 'allow', updatedInput: input }
+        // A background command is still a command: same rules and prompts as Bash.
+        const asked = toolName === RUN_BACKGROUND_TOOL ? 'Bash' : toolName
+        const result = await this.sink.authorize(agentId, asked, input, ctx.signal)
+        if (result === true && toolName === RUN_BACKGROUND_TOOL) this.jobCallers.set(String(input.command), agentId)
         return result === true
           ? { behavior: 'allow', updatedInput: input }
           : { behavior: 'deny', message: denialMessage(result) }
@@ -152,28 +177,90 @@ class ClaudeRun {
     const model = req.config.models.claude.brain
     if (model) options.model = model
     if (req.resumeId) options.resume = req.resumeId
+    const preToolUse: HookCallbackMatcher[] = []
     if (this.solo) this.soloOptions(options, this.solo)
     else if (this.sink.beforeDelegation) {
       const before = this.sink.beforeDelegation.bind(this.sink)
       // Automations that must run before an agent gets a job (e.g. git pull).
-      options.hooks = {
-        PreToolUse: [
-          {
-            matcher: 'Agent|Task',
-            timeout: 900,
-            hooks: [
-              async (input) => {
-                const target = (input as PreToolUseHookInput).tool_input as { subagent_type?: unknown }
-                const agentId = String(target?.subagent_type ?? '')
-                if (req.agents.some((a) => a.info.id === agentId)) await before(agentId)
-                return { continue: true }
-              }
-            ]
+      preToolUse.push({
+        matcher: 'Agent|Task',
+        timeout: 900,
+        hooks: [
+          async (input) => {
+            const target = (input as PreToolUseHookInput).tool_input as { subagent_type?: unknown }
+            const agentId = String(target?.subagent_type ?? '')
+            if (req.agents.some((a) => a.info.id === agentId)) await before(agentId)
+            return { continue: true }
           }
         ]
-      }
+      })
     }
+    const isLong = this.sink.isLongCommand?.bind(this.sink)
+    if (jobs && isLong) {
+      // Long builds and test suites would hold the turn (and the whole app): send them to run_background.
+      preToolUse.push({
+        matcher: 'Bash|PowerShell',
+        hooks: [
+          async (input) => {
+            const command = ((input as PreToolUseHookInput).tool_input as { command?: unknown })?.command
+            if (typeof command !== 'string' || !isLong(command)) return { continue: true }
+            return {
+              hookSpecificOutput: {
+                hookEventName: 'PreToolUse' as const,
+                permissionDecision: 'deny' as const,
+                permissionDecisionReason: LONG_COMMAND_REASON
+              }
+            }
+          }
+        ]
+      })
+    }
+    if (preToolUse.length) options.hooks = { PreToolUse: preToolUse }
     return options
+  }
+
+  /** run_background / job_status, served in-process. */
+  private jobsServer(): McpServerConfig {
+    const sink = this.sink
+    return createSdkMcpServer({
+      name: JOBS_SERVER,
+      version: '1.0.0',
+      tools: [
+        tool(
+          'run_background',
+          'Ejecuta un comando largo (builds, suites de tests: mvn test, gradle build, npm test…) en segundo plano y vuelve al instante. ' +
+            'El usuario ve su estado encima del chat y recibe el resultado al terminar. Tras lanzarlo, NO esperes ni consultes en bucle: ' +
+            'termina tu respuesta diciendo qué has lanzado.',
+          {
+            command: z.string().describe('Comando completo, igual que lo pasarías a Bash/PowerShell.'),
+            cwd: z
+              .string()
+              .optional()
+              .describe('Carpeta (ruta absoluta) donde ejecutarlo, p. ej. la raíz del repo. Por defecto, el directorio de trabajo.'),
+            label: z.string().optional().describe('Nombre corto para el usuario, p. ej. "mvn test (core)".')
+          },
+          async (args) => {
+            const agentId = this.jobCallers.get(args.command) ?? this.root
+            this.jobCallers.delete(args.command)
+            try {
+              const text = await sink.startJob!(agentId, args)
+              return { content: [{ type: 'text' as const, text }] }
+            } catch (err) {
+              return {
+                content: [{ type: 'text' as const, text: `No se pudo lanzar: ${(err as Error).message}` }],
+                isError: true
+              }
+            }
+          }
+        ),
+        tool(
+          'job_status',
+          'Estado y últimas líneas de un trabajo lanzado con run_background. Úsalo solo si el usuario lo pide; no hagas polling.',
+          { id: z.string().describe('Número del trabajo, p. ej. "3".') },
+          async (args) => ({ content: [{ type: 'text' as const, text: sink.jobStatus?.(args.id) ?? 'No disponible.' }] })
+        )
+      ]
+    })
   }
 
   /** One agent as the whole session: its prompt, tools, servers and model, and no sub-agents. */

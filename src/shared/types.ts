@@ -149,6 +149,44 @@ export interface NotificationSettings {
   sound: NotificationSound
 }
 
+/** config.json `jobs`: long commands that run in the background instead of blocking the brain. */
+export interface JobSettings {
+  /** Regexes (case-insensitive): a Bash command matching one is sent to run_background. */
+  patterns: string[]
+  /** When a job ends, send its result to the brain on its own. */
+  autoContinue: boolean
+  /** Minutes before a job is killed. */
+  timeoutMin: number
+}
+
+export type JobStatus = 'running' | 'ok' | 'failed' | 'stopped'
+
+/** A long command running outside the brain's turn. */
+export interface JobInfo {
+  id: string
+  conversationId: string
+  /** Agent that launched it. */
+  agentId: string
+  command: string
+  /** Short name shown in the chip (e.g. "mvn test"). */
+  label: string
+  cwd: string
+  status: JobStatus
+  startedAt: number
+  endedAt?: number
+  /** Last lines of output (live while running). */
+  tail: string
+  /** Short result for the brain, once finished. */
+  summary?: string
+  /** A few words about the result, e.g. "3 de 120 tests fallan". */
+  headline?: string
+  /** Full output on disk. */
+  logFile: string
+  autoContinue: boolean
+  /** Its result was already handed to the brain. */
+  consumed: boolean
+}
+
 /** Whether the chosen provider can run, and what to do if not. */
 export interface ProviderAuth {
   provider: ProviderId
@@ -174,6 +212,7 @@ export interface AppStatus {
   skin: SkinId
   notifications: NotificationSettings
   permissions: PermissionSettings
+  jobs: JobSettings
   /** File name of the custom notification sound, if one was chosen. */
   customSound?: string
   homeDir: string
@@ -358,4 +397,18 @@ export interface BrainApi {
   setBadge(dataUrl: string | null, count: number): Promise<void>
   /** Bytes of the custom sound to play with a notification. */
   onNotifySound(cb: (bytes: Uint8Array) => void): () => void
+  /** Background jobs of the active conversation. */
+  listJobs(): Promise<JobInfo[]>
+  stopJob(id: string): Promise<void>
+  /** Hides a finished job from the bar. */
+  dismissJob(id: string): Promise<void>
+  setJobAuto(id: string, auto: boolean): Promise<void>
+  /** Marks the job as handed to the brain and resolves with the text to attach. */
+  attachJob(id: string): Promise<string>
+  openJobLog(id: string): Promise<void>
+  /** Saves config.json `jobs`. */
+  setJobSettings(settings: JobSettings): Promise<void>
+  onJob(cb: (job: JobInfo) => void): () => void
+  /** A job left the bar (dismissed). */
+  onJobRemoved(cb: (id: string) => void): () => void
 }

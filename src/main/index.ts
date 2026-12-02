@@ -9,6 +9,7 @@ import {
   type AppStatus,
   type ConversationState,
   type IncomingFile,
+  type JobSettings,
   type NotificationSettings,
   PERMISSION_MODES,
   type PermissionAnswer,
@@ -31,6 +32,7 @@ import { UsageStore } from './brain/usage'
 import {
   cleanRule,
   defaultConfig,
+  jobsOf,
   loadConfig,
   readRawConfig,
   updateConfigFile,
@@ -45,6 +47,7 @@ import { AutomationManager, type Watcher } from './automations/scheduler'
 import { loadAutomations } from './automations/spec'
 import { findCustomSound, SOUND_BASENAME, SOUND_EXTENSIONS } from './alerts'
 import { Notifier } from './notifier'
+import { JobManager } from './jobs/manager'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -62,6 +65,8 @@ const soundsDir = join(home.root, 'sonidos')
 
 // Private app state.
 const keyFile = join(app.getPath('userData'), 'api-key.bin')
+// Full output of background jobs.
+const jobLogsDir = join(app.getPath('userData'), 'trabajos')
 
 let win: BrowserWindow | undefined
 let agents: AgentRecord[] = []
@@ -71,6 +76,7 @@ let problems: string[] = []
 let repoStatus: RepoStatus[] = []
 let apiKey: string | undefined
 let automations: AutomationManager | undefined
+let jobs: JobManager | undefined
 let customSound: string | undefined
 
 const providers: Record<ProviderId, BrainProvider> = {
@@ -173,6 +179,7 @@ function status(): AppStatus {
     skin: config.skin,
     notifications: config.notifications,
     permissions: config.permissions,
+    jobs: config.jobs,
     ...(customSound ? { customSound } : {}),
     homeDir: home.root,
     workspaceDir: home.workspaceDir,
@@ -349,17 +356,39 @@ async function main(): Promise<void> {
   })
   await automations.load()
   const manager = automations
+
+  // Long commands (mvn test…) run here, outside the brain's turn.
+  /** Finished jobs with "auto" on, waiting for the brain to be free. */
+  const autoQueue: string[] = []
+  let drainAuto = (): void => {}
+  const jobManager = new JobManager({
+    logsDir: jobLogsDir,
+    getSettings: () => config.jobs,
+    events: {
+      update: (job) => send('job', job),
+      removed: (id) => send('job-removed', id),
+      finished: (job, headline) => {
+        notifier.job(job, headline)
+        if (job.autoContinue && job.status !== 'stopped') {
+          autoQueue.push(job.id)
+          drainAuto()
+        }
+      }
+    }
+  })
+  jobs = jobManager
   const brain = new BrainOrchestrator(
     {
       workspaceDir: home.workspaceDir,
       brainPromptFile: join(brainDir, 'brain.md'),
       memoryFile: home.memoryFile,
-      readableDirs: [home.agentsDir, builtinAgentsDir, home.automationsDir],
+      readableDirs: [home.agentsDir, builtinAgentsDir, home.automationsDir, jobLogsDir],
       getAgents: () => agents,
       getMcp: () => mcp,
       getConfig: () => config,
       getProvider: () => providers[config.provider],
       usage,
+      jobs: jobManager,
       beforeDelegation: (agentId) => manager.beforeDelegation(agentId),
       addAllowRule: (rule) => addPermissionRule('allow', rule)
     },
@@ -386,6 +415,30 @@ async function main(): Promise<void> {
   const settle = async (): Promise<void> => {
     brain.stop()
     await running
+  }
+  /** Starts a brain run without waiting for it; progress and the answer arrive as events. */
+  const startRun = (text: string, paths: string[], note?: string): void => {
+    running = brain
+      .run(text, paths, note ? { note } : {})
+      .catch((err) => {
+        console.error('[cerebro]', err)
+      })
+      .finally(() => {
+        running = undefined
+        drainAuto()
+      })
+  }
+  // A finished "auto" job goes to the brain as soon as it is free, if its conversation is still open.
+  drainAuto = (): void => {
+    if (running || brain.busy) return
+    while (autoQueue.length) {
+      const id = autoQueue.shift()!
+      const job = jobManager.get(id)
+      if (!job || job.consumed || job.conversationId !== sessions.id) continue
+      const text = jobManager.consume(id)
+      startRun(text, [], `Enviado automáticamente al terminar el trabajo #${id} (${job.label}).`)
+      return
+    }
   }
 
   await reload()
@@ -508,14 +561,28 @@ async function main(): Promise<void> {
     if (!text && files.length === 0) return
     const paths = await Promise.all(files.map(receiveFile))
     // Not awaited: progress and the final answer arrive as events.
-    running = brain
-      .run(text || 'Revisa los archivos adjuntos.', paths)
-      .catch((err) => {
-        console.error('[cerebro]', err)
-      })
-      .finally(() => {
-        running = undefined
-      })
+    startRun(text || 'Revisa los archivos adjuntos.', paths)
+  })
+  ipcMain.handle('jobs:list', () => jobManager.list(sessions.id))
+  ipcMain.handle('jobs:stop', (_e, id: string) => jobManager.stop(String(id)))
+  ipcMain.handle('jobs:dismiss', (_e, id: string) => jobManager.dismiss(String(id)))
+  ipcMain.handle('jobs:auto', (_e, id: string, auto: boolean) => {
+    jobManager.setAuto(String(id), auto === true)
+    const job = jobManager.get(String(id))
+    // Turned on after it already finished: send it now.
+    if (auto === true && job && job.status !== 'running' && job.status !== 'stopped' && !job.consumed) {
+      autoQueue.push(job.id)
+      drainAuto()
+    }
+  })
+  ipcMain.handle('jobs:attach', (_e, id: string) => jobManager.consume(String(id)))
+  ipcMain.handle('jobs:open-log', async (_e, id: string) => {
+    const job = jobManager.get(String(id))
+    if (job && isInside(job.logFile, jobLogsDir)) await shell.openPath(job.logFile)
+  })
+  ipcMain.handle('jobs:settings', async (_e, settings: JobSettings) => {
+    await updateConfigFile(home.configFile, { jobs: jobsOf(settings) })
+    await reload()
   })
   ipcMain.handle('brain:stop', () => brain.stop())
   ipcMain.handle('brain:new', async () => {
@@ -585,6 +652,7 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   automations?.dispose()
+  jobs?.dispose()
   void Promise.all(Object.values(providers).map((p) => p.dispose?.()))
 })
 

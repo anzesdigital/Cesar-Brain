@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   PERMISSION_MODES,
   SKINS,
+  type JobSettings,
   type NotificationSettings,
   type NotificationSound,
   type PermissionMode,
@@ -39,6 +40,8 @@ export interface AppConfig {
   notifications: NotificationSettings
   /** Mode and remembered rules for permission prompts. */
   permissions: PermissionSettings
+  /** Long commands that run in the background. */
+  jobs: JobSettings
 }
 
 const modelsSchema = z
@@ -67,7 +70,9 @@ const configSchema = z.object({
   // Bad values fall back to the defaults, see notificationsOf.
   notifications: z.unknown().optional(),
   // Checked rule by rule in parsePermissions, so one bad rule does not break the file.
-  permissions: z.unknown().optional()
+  permissions: z.unknown().optional(),
+  // Bad values fall back to the defaults, see jobsOf.
+  jobs: z.unknown().optional()
 })
 
 const SOUNDS: NotificationSound[] = ['sistema', 'ninguno', 'personalizado']
@@ -79,6 +84,46 @@ function notificationsOf(raw: unknown): NotificationSettings {
   return {
     enabled: typeof value.enabled === 'boolean' ? value.enabled : base.enabled,
     sound: SOUNDS.includes(value.sound as NotificationSound) ? (value.sound as NotificationSound) : base.sound
+  }
+}
+
+/** Commands that take minutes: builds and test suites. */
+export const DEFAULT_JOB_PATTERNS = [
+  String.raw`^\s*(\.[\\/])?(mvn|mvnw)(\.cmd)?\b.*\b(test|verify|install|package|integration-test)\b`,
+  String.raw`^\s*(\.[\\/])?(gradle|gradlew)(\.bat)?\b.*\b(test|build|check)\b`,
+  String.raw`^\s*(npm|pnpm|yarn)\s+(run\s+)?(test|build|e2e)\b`,
+  String.raw`^\s*(python\s+-m\s+)?pytest\b`,
+  String.raw`^\s*dotnet\s+(test|build)\b`,
+  String.raw`^\s*cargo\s+(test|build)\b`
+]
+const DEFAULT_JOB_TIMEOUT_MIN = 60
+
+export function defaultJobSettings(): JobSettings {
+  return { patterns: [...DEFAULT_JOB_PATTERNS], autoContinue: false, timeoutMin: DEFAULT_JOB_TIMEOUT_MIN }
+}
+
+/** config.json `jobs`; bad values fall back to the defaults, invalid regexes are dropped. */
+export function jobsOf(raw: unknown): JobSettings {
+  const base = defaultJobSettings()
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base
+  const value = raw as Record<string, unknown>
+  const patterns = Array.isArray(value.patterns)
+    ? value.patterns.filter((p): p is string => typeof p === 'string' && p.trim() !== '' && validRegex(p))
+    : base.patterns
+  const timeout = typeof value.timeoutMin === 'number' && value.timeoutMin > 0 ? Math.min(value.timeoutMin, 24 * 60) : base.timeoutMin
+  return {
+    patterns,
+    autoContinue: typeof value.autoContinue === 'boolean' ? value.autoContinue : base.autoContinue,
+    timeoutMin: timeout
+  }
+}
+
+function validRegex(pattern: string): boolean {
+  try {
+    new RegExp(pattern, 'i')
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -153,7 +198,8 @@ export function defaultConfig(): AppConfig {
     disabledAgents: [],
     resumeMaxTokens: DEFAULT_RESUME_MAX_TOKENS,
     notifications: { enabled: true, sound: 'sistema' },
-    permissions: { mode: 'preguntar', allow: [], deny: [] }
+    permissions: { mode: 'preguntar', allow: [], deny: [] },
+    jobs: defaultJobSettings()
   }
 }
 
@@ -179,7 +225,8 @@ export function parseConfig(raw: unknown): AppConfig {
     disabledAgents: disabledOf(data.disabledAgents),
     resumeMaxTokens: data.resumeMaxTokens ?? base.resumeMaxTokens,
     notifications: notificationsOf(data.notifications),
-    permissions: parsePermissions(data.permissions).permissions
+    permissions: parsePermissions(data.permissions).permissions,
+    jobs: jobsOf(data.jobs)
   }
 }
 

@@ -775,6 +775,213 @@ button:disabled {
   line-height: 1;
 }
 
+.attachments li.attachment-job {
+  border-color: var(--accent);
+}
+
+/* ---------- Background jobs (above the input) ---------- */
+
+.jobsbar {
+  padding: 6px 12px;
+  background: var(--panel);
+  border-top: 3px solid var(--ink);
+}
+
+.jobsbar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  padding: 3px 8px;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.job-chip:hover,
+.job-chip-open {
+  border-color: var(--accent);
+}
+
+.job-chip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-chip-time {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.job-ok {
+  color: var(--ok);
+}
+.job-failed {
+  color: var(--bad);
+}
+.job-stopped {
+  color: var(--muted);
+}
+.job-chip.job-ok,
+.job-chip.job-failed,
+.job-chip.job-stopped {
+  color: var(--text);
+}
+.job-chip.job-ok > span:first-child {
+  color: var(--ok);
+}
+.job-chip.job-failed > span:first-child {
+  color: var(--bad);
+}
+
+/* Result not handed to the brain yet. */
+.job-chip-new {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  border: 2px solid var(--ink);
+}
+
+.job-spinner {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--line);
+  border-top-color: var(--warn);
+  border-radius: 50%;
+  animation: job-spin 0.9s linear infinite;
+}
+
+@keyframes job-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .job-spinner {
+    animation: none;
+    border-color: var(--warn);
+  }
+}
+
+.job-detail {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 2px solid var(--line);
+  font-size: 12px;
+}
+
+.job-detail-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.job-detail-head .job-status {
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.job-detail-head .link-button {
+  font-size: 16px;
+  text-decoration: none;
+}
+
+.job-command {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.job-command pre {
+  flex: 1;
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 2px solid var(--ink);
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+.job-command .btn-ghost {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.job-meta {
+  margin: 6px 0;
+  color: var(--muted);
+}
+
+.job-meta code {
+  word-break: break-all;
+}
+
+.job-tail {
+  max-height: 160px;
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  overflow: auto;
+  background: var(--bg);
+  border: 2px solid var(--ink);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: text;
+}
+
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.job-actions .btn-primary,
+.job-actions .btn-ghost,
+.job-actions .btn-stop {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.job-auto {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.job-dismiss {
+  margin-left: auto;
+}
+
+.job-patterns {
+  width: 100%;
+  margin: 6px 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
 /* ---------- Output panel ---------- */
 
 .output {

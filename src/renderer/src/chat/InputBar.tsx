@@ -81,6 +81,9 @@ function ResumeHint() {
 
 export function InputBar() {
   const busy = useStore((s) => s.busy)
+  const jobAttachments = useStore((s) => s.jobAttachments)
+  const removeJobAttachment = useStore((s) => s.removeJobAttachment)
+  const clearJobAttachments = useStore((s) => s.clearJobAttachments)
   const [text, setText] = useState('')
   const [attachments, setAttachments] = useState<Attachment[]>([])
   const [dragging, setDragging] = useState(false)
@@ -148,13 +151,18 @@ export function InputBar() {
   }
 
   const submit = async (): Promise<void> => {
-    if (busy || (!text.trim() && attachments.length === 0)) return
+    if (busy || (!text.trim() && attachments.length === 0 && jobAttachments.length === 0)) return
     setError('')
     try {
       const files = await Promise.all(attachments.map(toIncoming))
-      await window.brain.send(text, files)
+      const results = jobAttachments.map((j) => j.text)
+      const prompt = results.length
+        ? [text.trim() || 'Revisa el resultado de este trabajo y dime qué ha pasado.', ...results].join('\n\n---\n')
+        : text
+      await window.brain.send(prompt, files)
       setText('')
       setAttachments([])
+      clearJobAttachments()
     } catch (err) {
       setError(`No se pudo enviar: ${(err as Error).message}`)
     }
@@ -214,8 +222,16 @@ export function InputBar() {
           e.preventDefault()
         }}
       />
-      {attachments.length > 0 && (
+      {(attachments.length > 0 || jobAttachments.length > 0) && (
         <ul className="attachments">
+          {jobAttachments.map((j) => (
+            <li key={`job-${j.id}`} className="attachment-job" title={j.text}>
+              ⚙ {j.title}
+              <button type="button" aria-label={`Quitar resultado de ${j.label}`} onClick={() => removeJobAttachment(j.id)}>
+                ×
+              </button>
+            </li>
+          ))}
           {attachments.map((a) => (
             <li key={a.key}>
               {a.name}
@@ -261,7 +277,11 @@ export function InputBar() {
             Detener
           </button>
         ) : (
-          <button type="submit" className="btn-primary" disabled={!text.trim() && attachments.length === 0}>
+          <button
+            type="submit"
+            className="btn-primary"
+            disabled={!text.trim() && attachments.length === 0 && jobAttachments.length === 0}
+          >
             Enviar
           </button>
         )}

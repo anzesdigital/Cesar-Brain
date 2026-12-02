@@ -59,6 +59,12 @@ export interface RunSink {
   authorize(agentId: string, tool: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<boolean | string>
   /** Called before the brain hands a job to an agent; the job waits for it (automations). */
   beforeDelegation?(agentId: string): Promise<void>
+  /** Starts a background command (run_background); resolves with the text for the agent. Absent = no background jobs. */
+  startJob?(agentId: string, job: { command: string; cwd?: string; label?: string }): Promise<string>
+  /** State of a background job, for the agent. */
+  jobStatus?(id: string): string
+  /** A Bash command that must go to run_background instead. */
+  isLongCommand?(command: string): boolean
 }
 
 export interface RunResult {

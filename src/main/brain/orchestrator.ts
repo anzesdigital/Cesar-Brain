@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises'
-import { relative } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { relative, resolve } from 'node:path'
 import matter from 'gray-matter'
 import {
   BRAIN_ID,
@@ -23,6 +23,7 @@ import type { ConversationStore } from './sessions'
 import { render, templateFor } from './bubbles'
 import { firstSentence, permissionSummary, thoughtForTool, truncate } from './thoughts'
 import type { UsageStore } from './usage'
+import { isLongCommand, type JobManager } from '../jobs/manager'
 
 export interface BrainEvents {
   thought(event: ThoughtEvent): void
@@ -47,6 +48,13 @@ export interface BrainConfig {
   beforeDelegation?(agentId: string): Promise<void>
   /** Saves a rule from "Permitir siempre" in config.json. */
   addAllowRule?(rule: PermissionRule): Promise<void>
+  /** Background jobs (run_background); without it long commands run in the turn. */
+  jobs?: Pick<JobManager, 'start' | 'statusText'>
+}
+
+export interface RunOptions {
+  /** Shown under the user's message (e.g. it was sent by a finished job). */
+  note?: string
 }
 
 const IDLE_DELAY_MS = 3000
@@ -126,7 +134,7 @@ export class BrainOrchestrator {
     return mode === 'full' ? { resumeId: sessionId, history, mode } : { history, mode }
   }
 
-  async run(prompt: string, filePaths: string[]): Promise<void> {
+  async run(prompt: string, filePaths: string[], opts: RunOptions = {}): Promise<void> {
     if (this.busy) throw new Error('El Cerebro ya está trabajando')
     const abort = new AbortController()
     this.abort = abort
@@ -138,6 +146,7 @@ export class BrainOrchestrator {
 
     const files =filePaths.map((p) => relative(this.config.workspaceDir, p).replace(/\\/g, '/'))
     const userMessage: ChatMessage = { role: 'user', text: prompt, files, ts: Date.now() }
+    if (opts.note) userMessage.note = opts.note
     await this.sessions.add(userMessage)
     this.events.message(userMessage)
     this.think(BRAIN_ID, 'thinking', 'Déjame pensar…')
@@ -215,10 +224,37 @@ export class BrainOrchestrator {
     this.events.busy(false)
   }
 
+  /** run_background / job_status / the long-command check, when jobs are on. */
+  private jobSink(): Pick<RunSink, 'startJob' | 'jobStatus' | 'isLongCommand'> {
+    const jobs = this.config.jobs
+    if (!jobs) return {}
+    const conversationId = this.sessions.id
+    return {
+      startJob: async (agentId, job) => {
+        const command = job.command.trim()
+        if (!command) throw new Error('Falta el comando.')
+        const cwd = job.cwd ? resolve(this.config.workspaceDir, job.cwd) : this.config.workspaceDir
+        const isDir = await stat(cwd)
+          .then((s) => s.isDirectory())
+          .catch(() => false)
+        if (!isDir) throw new Error(`No existe la carpeta ${cwd}`)
+        const info = jobs.start({ conversationId, agentId, command, cwd, label: job.label })
+        this.think(agentId, 'working', truncate(`En segundo plano: ${info.label}`))
+        return (
+          `Trabajo #${info.id} lanzado en segundo plano (${info.label}). El usuario lo ve encima del chat y recibirá ` +
+          'el resultado al terminar. No esperes ni consultes su estado: termina ya tu respuesta diciendo qué has lanzado.'
+        )
+      },
+      jobStatus: (id) => jobs.statusText(String(id).replace(/^#/, '')),
+      isLongCommand: (command) => isLongCommand(command, this.config.getConfig().jobs.patterns)
+    }
+  }
+
   private sink(providerId: BrainProvider['id']): RunSink {
     const before = this.config.beforeDelegation
     return {
       ...(before ? { beforeDelegation: (agentId: string) => before(agentId) } : {}),
+      ...this.jobSink(),
       sessionId: (id) => void this.sessions.setSessionId(providerId, id),
       textDelta: (text) => this.events.delta(text),
       agentText: (agentId, text) => {

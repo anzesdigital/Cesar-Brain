@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { JobsBar } from './chat/JobsBar'
 import {
   PROVIDERS,
   SKINS,
@@ -303,6 +304,104 @@ function NotificationSettings() {
   )
 }
 
+/** config.json `jobs`: which commands go to the background and what happens when they end. */
+function JobSettingsBlock() {
+  const settings = useStore((s) => s.status?.jobs)
+  const [patterns, setPatterns] = useState(settings?.patterns.join('\n') ?? '')
+  const [error, setError] = useState('')
+  const [saved, setSaved] = useState(false)
+
+  useEffect(() => {
+    if (settings) setPatterns(settings.patterns.join('\n'))
+  }, [settings])
+
+  if (!settings) return null
+  const save = async (patch: Partial<typeof settings>): Promise<void> => {
+    setError('')
+    setSaved(false)
+    try {
+      await window.brain.setJobSettings({ ...settings, ...patch })
+      setSaved(true)
+    } catch (err) {
+      setError(cleanError(err))
+    }
+  }
+  const savePatterns = (): void => {
+    const list = patterns
+      .split('\n')
+      .map((p) => p.trim())
+      .filter(Boolean)
+    const bad = list.find((p) => {
+      try {
+        new RegExp(p, 'i')
+        return false
+      } catch {
+        return true
+      }
+    })
+    if (bad) {
+      setError(`Expresión no válida: ${bad}`)
+      return
+    }
+    void save({ patterns: list })
+  }
+
+  return (
+    <section className="settings-block">
+      <h3>Comandos largos</h3>
+      <p className="modal-note">
+        Los comandos que encajan con estas expresiones (una por línea, sin distinguir mayúsculas) se lanzan en segundo
+        plano: el Cerebro queda libre y los ves encima del cuadro de texto.
+      </p>
+      <textarea
+        className="job-patterns"
+        rows={5}
+        value={patterns}
+        spellCheck={false}
+        onChange={(e) => {
+          setPatterns(e.target.value)
+          setSaved(false)
+        }}
+        aria-label="Patrones de comandos largos"
+      />
+      <div className="usage-ranges" role="group" aria-label="Al terminar un trabajo">
+        {[false, true].map((auto) => (
+          <button
+            type="button"
+            key={String(auto)}
+            className={`btn-ghost${settings.autoContinue === auto ? ' usage-range-on' : ''}`}
+            aria-pressed={settings.autoContinue === auto}
+            onClick={() => void save({ autoContinue: auto })}
+          >
+            {auto ? 'Al terminar, seguir solo' : 'Al terminar, esperar a que lo añada'}
+          </button>
+        ))}
+      </div>
+      <div className="modal-actions">
+        <label className="job-auto">
+          Límite
+          <input
+            type="number"
+            min={1}
+            max={1440}
+            defaultValue={settings.timeoutMin}
+            onBlur={(e) => {
+              const value = Number(e.target.value)
+              if (value > 0 && value !== settings.timeoutMin) void save({ timeoutMin: value })
+            }}
+            style={{ width: 70 }}
+          />
+          min
+        </label>
+        <button type="button" className="btn-primary" onClick={savePatterns}>
+          {saved ? 'Guardado' : 'Guardar patrones'}
+        </button>
+      </div>
+      {error && <p className="inputbar-error">{error}</p>}
+    </section>
+  )
+}
+
 function SettingsModal({ onClose }: { onClose: () => void }) {
   const status = useStore((s) => s.status)
   const setStatus = useStore((s) => s.setStatus)
@@ -327,6 +426,7 @@ function SettingsModal({ onClose }: { onClose: () => void }) {
         <SkinSettings />
         <NotificationSettings />
         <PermissionSettings />
+        <JobSettingsBlock />
         {status?.provider === 'claude' && (
           <section className="settings-section">
             <label htmlFor="api-key">Clave de API de Anthropic</label>
@@ -431,7 +531,9 @@ export function App() {
       api.onAutomations(s.setAutomations),
       api.onPermission(s.pushPermission),
       api.onNotifySound(playSound),
-      api.onPermissionResolved(s.dropPermission)
+      api.onPermissionResolved(s.dropPermission),
+      api.onJob(s.upsertJob),
+      api.onJobRemoved(s.removeJob)
     ]
     return () => unsubscribe.forEach((off) => off())
   }, [])
@@ -444,6 +546,7 @@ export function App() {
       </main>
       <OutputPanel onSettings={() => setSettingsOpen(true)} onUsage={() => setUsageOpen(true)} />
       <div className="input-area">
+        <JobsBar />
         <InputBar />
       </div>
       <PermissionModal />
