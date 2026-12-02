@@ -29,8 +29,9 @@ const JOB_TOOL_NAMES = new Set(['run_background', 'job_status'])
 /** Copilot's built-in shell tools (the command is in `command`). */
 const SHELL_TOOLS = new Set(['powershell', 'bash'])
 const LONG_COMMAND_REASON =
-  'Este comando tarda mucho y bloquearía al Cerebro. Lánzalo con la herramienta run_background ' +
-  '(mismo comando, cwd = la carpeta donde se ejecuta, label corto) y termina tu respuesta: el usuario recibirá el resultado al acabar.'
+  'Este comando tarda mucho y bloquearía la app. Si eres el Cerebro, no lo ejecutes: delega el encargo en el agente que corresponda. ' +
+  'Si eres un agente, lánzalo con la herramienta run_background (mismo comando, cwd = la carpeta donde se ejecuta, label corto) ' +
+  'y termina tu respuesta diciendo qué has lanzado: el usuario recibirá el resultado al acabar.'
 /** How long the model list (and its prices) is trusted. */
 const MODELS_TTL_MS = 10 * 60_000
 /** The quota read before a run must not hold the user's message for long. */

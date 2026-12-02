@@ -247,6 +247,12 @@ export class BrainOrchestrator {
     const conversationId = this.sessions.id
     return {
       startJob: async (agentId, job) => {
+        // Delegation rule: the brain hands work to agents, long commands included.
+        if (agentId === BRAIN_ID) {
+          throw new Error(
+            'el Cerebro no ejecuta comandos. Delega el encargo en el agente que corresponda; él lanzará el comando en segundo plano.'
+          )
+        }
         const command = job.command.trim()
         if (!command) throw new Error('Falta el comando.')
         const cwd = job.cwd ? resolve(this.config.workspaceDir, job.cwd) : this.config.workspaceDir

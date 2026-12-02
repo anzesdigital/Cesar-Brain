@@ -42,8 +42,9 @@ export const RUN_BACKGROUND_TOOL = `mcp__${JOBS_SERVER}__run_background`
 export const JOB_STATUS_TOOL = `mcp__${JOBS_SERVER}__job_status`
 const JOB_TOOLS = [RUN_BACKGROUND_TOOL, JOB_STATUS_TOOL]
 export const LONG_COMMAND_REASON =
-  `Este comando tarda mucho y bloquearía al Cerebro. Lánzalo con la herramienta ${RUN_BACKGROUND_TOOL} ` +
-  '(mismo comando, cwd = la carpeta donde se ejecuta, label corto) y termina tu respuesta: el usuario recibirá el resultado al acabar.'
+  'Este comando tarda mucho y bloquearía la app. Si eres el Cerebro, no lo ejecutes: delega el encargo en el agente que corresponda. ' +
+  'Si eres un agente, lánzalo con la herramienta ' + RUN_BACKGROUND_TOOL + ' (mismo comando, cwd = la carpeta donde se ejecuta, label corto) ' +
+  'y termina tu respuesta diciendo qué has lanzado: el usuario recibirá el resultado al acabar.'
 
 interface ToolUseBlock {
   type: 'tool_use'

@@ -215,6 +215,7 @@ export function jobBrief(job: JobInfo, headline?: string): JobBrief {
     prompt: [
       `[Trabajo en segundo plano #${job.id} · ${job.label} · ${state}]`,
       `Comando: ${job.command} (en ${job.cwd})`,
+      `Lanzado por: ${job.agentId}`,
       `Resumen: ${job.summaryFile}`,
       `Log completo: ${job.logFile}`,
       'Lee el resumen con Read. Del log completo lee solo lo que necesites (Grep, u offset/limit: puede ser enorme). ' +
