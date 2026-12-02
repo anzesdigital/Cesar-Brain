@@ -10,6 +10,8 @@ import type {
   UsageSnapshot
 } from '@shared/types'
 
+import type { TasksSnapshot } from '@shared/tasks'
+
 const HISTORY_LIMIT = 50
 
 /** A job result waiting in the input bar to go with the next message. */
@@ -33,6 +35,9 @@ interface State {
   status?: AppStatus
   usage?: UsageSnapshot
   automations: AutomationInfo[]
+  /** Hand-timed tasks. */
+  tasks?: TasksSnapshot
+  setTasks(tasks: TasksSnapshot): void
   /** Background jobs of the active conversation. */
   jobs: JobInfo[]
   jobAttachments: JobAttachment[]
@@ -77,6 +82,7 @@ export const useStore = create<State>((set) => ({
   permissions: [],
   automations: [],
   automationsOpen: false,
+  setTasks: (tasks) => set({ tasks }),
   jobs: [],
   jobAttachments: [],
   setJobs: (jobs) => set({ jobs }),

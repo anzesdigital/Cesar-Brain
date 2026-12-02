@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BRAIN_ID, type AgentInfo, type TokenCount, type UsageDay, type UsageLimit, type UsageSnapshot } from '@shared/types'
 import { useStore } from '../store'
+import { TasksSection } from './TaskTimer'
 
 const RANGES = [7, 14, 30] as const
 
@@ -371,6 +372,11 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
         <section>
           <h3 className="usage-h3">Límites de tu plan{usage?.plan ? ` (${usage.plan})` : ''}</h3>
           {usage ? <Limits usage={usage} now={now} /> : <p className="modal-note">Cargando…</p>}
+        </section>
+
+        <section>
+          <h3 className="usage-h3">Tareas</h3>
+          <TasksSection />
         </section>
 
         <section className="settings-section">

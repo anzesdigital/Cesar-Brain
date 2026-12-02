@@ -505,6 +505,7 @@ export function App() {
     void api.getAgents().then(s.setAgents)
     void api.getHistory().then(s.setMessages)
     void api.getUsage().then(s.setUsage)
+    void api.getTasks().then(s.setTasks)
     void api.getAutomations().then(s.setAutomations)
     // The skin goes on <html> before the store update, so sprites repaint with its colors.
     const onStatus = (status: AppStatus): void => {
@@ -533,6 +534,7 @@ export function App() {
       api.onNotifySound(playSound),
       api.onPermissionResolved(s.dropPermission),
       api.onJob(s.upsertJob),
+      api.onTasks(s.setTasks),
       api.onJobRemoved(s.removeJob)
     ]
     return () => unsubscribe.forEach((off) => off())

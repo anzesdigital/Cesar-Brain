@@ -2499,3 +2499,119 @@ button:disabled {
   flex: 1 1 120px;
   min-width: 0;
 }
+
+/* ---------- Hand-timed tasks ---------- */
+
+.task-timer {
+  position: relative;
+}
+
+.task-chip {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 260px;
+  white-space: nowrap;
+}
+
+.task-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 140px;
+}
+
+.task-chip-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.task-chip-on {
+  border-color: var(--accent);
+}
+
+.task-chip-paused {
+  opacity: 0.6;
+}
+
+.task-chip-long {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.task-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 280px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 2px solid var(--ink);
+  box-shadow: 0 var(--px) 0 rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+
+.task-pop label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.task-pop input {
+  width: 100%;
+}
+
+.task-pop-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 8px;
+  word-break: break-word;
+}
+
+.task-paused-tag,
+.task-running {
+  color: var(--muted);
+  font-style: normal;
+}
+
+.task-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+  margin: 0 0 8px;
+}
+
+.task-stats dt {
+  color: var(--muted);
+}
+
+.task-stats dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-pop-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.task-pop-actions button {
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.task-row-active th {
+  color: var(--accent);
+}
+
+.task-table td {
+  font-variant-numeric: tabular-nums;
+}
+
+.task-remove {
+  font-size: 16px;
+  text-decoration: none;
+}

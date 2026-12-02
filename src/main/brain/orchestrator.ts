@@ -48,6 +48,8 @@ export interface BrainConfig {
   beforeDelegation?(agentId: string): Promise<void>
   /** Saves a rule from "Permitir siempre" in config.json. */
   addAllowRule?(rule: PermissionRule): Promise<void>
+  /** What each chat message spent (the hand-timed task adds it up). */
+  onRunUsage?(usage: { tokens: RunResult['tokens']; premium?: number; costUsd: number }): Promise<void>
   /** Background jobs (run_background); without it long commands run in the turn. */
   jobs?: Pick<JobManager, 'start' | 'statusText'>
 }
@@ -191,7 +193,7 @@ export class BrainOrchestrator {
     }
 
     try {
-      await this.config.usage.recordRun(
+      const costUsd = await this.config.usage.recordRun(
         result.tokens,
         result.sessionId,
         result.sessionCostUsd,
@@ -200,6 +202,7 @@ export class BrainOrchestrator {
         result.premiumByAgent
       )
       this.events.usage(this.config.usage.snapshot())
+      await this.config.onRunUsage?.({ tokens: result.tokens, premium: result.premiumRequests, costUsd })
     } catch (err) {
       console.warn('[uso]', err)
     }

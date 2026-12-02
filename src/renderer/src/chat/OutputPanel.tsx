@@ -6,6 +6,7 @@ import { PROVIDERS, type ChatMessage } from '@shared/types'
 import { useStore } from '../store'
 import { useAutomationErrors } from '../automations/AutomationsPanel'
 import { UsageButton } from '../usage/UsagePanel'
+import { TaskTimerButton } from '../usage/TaskTimer'
 import { HistoryPanel } from './HistoryPanel'
 
 function Markdown({ text }: { text: string }) {
@@ -241,6 +242,7 @@ export function OutputPanel({ onSettings, onUsage }: { onSettings: () => void; o
             Historial
           </button>
           <AutomationsButton />
+          <TaskTimerButton />
           <UsageButton onClick={onUsage} />
           <button
             type="button"

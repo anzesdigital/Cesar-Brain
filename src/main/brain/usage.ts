@@ -180,6 +180,7 @@ export class UsageStore {
    * A resumed session with no earlier total on record cannot be split, so that
    * run sets the starting point and is charged nothing.
    * `premiumRequests` is what this run alone spent (Copilot); `premiumByAgent` splits it by agent.
+   * Resolves with the cost charged to this run (0 when unknown).
    */
   async recordRun(
     agents: Record<string, TokenCount>,
@@ -188,7 +189,8 @@ export class UsageStore {
     resumed = false,
     premiumRequests?: number,
     premiumByAgent?: Record<string, number>
-  ): Promise<void> {
+  ): Promise<number> {
+    let charged = 0
     const date = dayKey(this.now())
     const day = this.data.days[date] ?? { date, runs: 0, costUsd: 0, agents: {} }
     day.runs += 1
@@ -207,7 +209,8 @@ export class UsageStore {
       const previous = sessionId !== undefined ? sessions[sessionId] : undefined
       const known = previous !== undefined && previous <= sessionCostUsd
       const before = known ? previous : resumed ? sessionCostUsd : 0
-      day.costUsd += sessionCostUsd - before
+      charged = sessionCostUsd - before
+      day.costUsd += charged
       if (sessionId) {
         // Re-insert so the most recent sessions are last, then drop the oldest.
         delete sessions[sessionId]
@@ -221,6 +224,7 @@ export class UsageStore {
     const dates = Object.keys(this.data.days).sort()
     for (const old of dates.slice(0, Math.max(0, dates.length - KEEP_DAYS))) delete this.data.days[old]
     await this.save()
+    return charged
   }
 
   /** Stores the limits last read from a provider account. */

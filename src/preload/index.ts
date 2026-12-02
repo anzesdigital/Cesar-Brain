@@ -67,7 +67,15 @@ const api: BrainApi = {
   openJobLog: (id) => ipcRenderer.invoke('jobs:open-log', id),
   setJobSettings: (settings) => ipcRenderer.invoke('jobs:settings', settings),
   onJob: on('job'),
-  onJobRemoved: on('job-removed')
+  onJobRemoved: on('job-removed'),
+  getTasks: () => ipcRenderer.invoke('tasks:get'),
+  startTask: (name) => ipcRenderer.invoke('tasks:start', name),
+  stopTask: () => ipcRenderer.invoke('tasks:stop'),
+  pauseTask: () => ipcRenderer.invoke('tasks:pause'),
+  resumeTask: () => ipcRenderer.invoke('tasks:resume'),
+  renameTask: (id, name) => ipcRenderer.invoke('tasks:rename', id, name),
+  removeTask: (id) => ipcRenderer.invoke('tasks:remove', id),
+  onTasks: on('tasks')
 }
 
 contextBridge.exposeInMainWorld('brain', api)

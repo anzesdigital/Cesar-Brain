@@ -264,8 +264,11 @@ describe('usage', () => {
     let now = new Date(2026, 10, 13, 10)
     const store = new UsageStore(join(dir, 'usage.json'), () => now)
     const count = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }
-    await store.recordRun({ cerebro: count }, 's1', 0.1)
-    await store.recordRun({ cerebro: count, presupuesto: count }, 's1', 0.25, false, 2, { cerebro: 1.5, presupuesto: 0.5 })
+    expect(await store.recordRun({ cerebro: count }, 's1', 0.1)).toBeCloseTo(0.1)
+    // Only the new part of the session total is charged to the run.
+    expect(
+      await store.recordRun({ cerebro: count, presupuesto: count }, 's1', 0.25, false, 2, { cerebro: 1.5, presupuesto: 0.5 })
+    ).toBeCloseTo(0.15)
     await store.recordRun({}, 's1', 0.25, false, 1, { presupuesto: 1 })
     now = new Date(2026, 10, 14, 9)
     await store.recordRun({ cerebro: count }, 's2', 0.05)

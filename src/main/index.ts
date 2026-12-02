@@ -48,6 +48,7 @@ import { loadAutomations } from './automations/spec'
 import { findCustomSound, SOUND_BASENAME, SOUND_EXTENSIONS } from './alerts'
 import { Notifier } from './notifier'
 import { JobManager } from './jobs/manager'
+import { TaskStore } from './tasks'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -268,6 +269,13 @@ async function main(): Promise<void> {
   await sessions.load()
   const usage = new UsageStore(join(app.getPath('userData'), 'usage.json'))
   await usage.load()
+  const tasks = new TaskStore(join(app.getPath('userData'), 'tasks.json'))
+  await tasks.load()
+  /** Runs a task change and tells the window. */
+  const taskAction = async (action: () => Promise<unknown>): Promise<void> => {
+    await action()
+    send('tasks', tasks.snapshot())
+  }
   const notifier = new Notifier({
     getWindow: () => win,
     getSettings: () => config.notifications,
@@ -396,6 +404,8 @@ async function main(): Promise<void> {
       getProvider: () => providers[config.provider],
       usage,
       jobs: jobManager,
+      // Only chat messages count for the timed task; automations do not.
+      onRunUsage: (u) => taskAction(() => tasks.addRun(u)),
       beforeDelegation: (agentId) => manager.beforeDelegation(agentId),
       addAllowRule: (rule) => addPermissionRule('allow', rule)
     },
@@ -570,6 +580,15 @@ async function main(): Promise<void> {
     // Not awaited: progress and the final answer arrive as events.
     startRun(text || 'Revisa los archivos adjuntos.', paths)
   })
+  ipcMain.handle('tasks:get', () => tasks.snapshot())
+  ipcMain.handle('tasks:start', (_e, name: string) => taskAction(() => tasks.start(String(name ?? ''))))
+  ipcMain.handle('tasks:stop', () => taskAction(() => tasks.stop()))
+  ipcMain.handle('tasks:pause', () => taskAction(() => tasks.pause()))
+  ipcMain.handle('tasks:resume', () => taskAction(() => tasks.resume()))
+  ipcMain.handle('tasks:rename', (_e, id: string, name: string) =>
+    taskAction(() => tasks.rename(String(id), String(name ?? '')))
+  )
+  ipcMain.handle('tasks:remove', (_e, id: string) => taskAction(() => tasks.remove(String(id))))
   ipcMain.handle('jobs:list', () => jobManager.list(sessions.id))
   ipcMain.handle('jobs:stop', (_e, id: string) => jobManager.stop(String(id)))
   ipcMain.handle('jobs:dismiss', (_e, id: string) => jobManager.dismiss(String(id)))

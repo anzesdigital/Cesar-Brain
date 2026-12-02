@@ -1,3 +1,5 @@
+import type { TasksSnapshot } from './tasks'
+
 export const BRAIN_ID = 'cerebro'
 
 export type AgentState = 'idle' | 'thinking' | 'working' | 'asking' | 'done' | 'error'
@@ -415,4 +417,14 @@ export interface BrainApi {
   onJob(cb: (job: JobInfo) => void): () => void
   /** A job left the bar (dismissed). */
   onJobRemoved(cb: (id: string) => void): () => void
+  /** Hand-timed tasks: the running one and the history. */
+  getTasks(): Promise<TasksSnapshot>
+  /** Starts a task (a running one is stopped first). */
+  startTask(name: string): Promise<void>
+  stopTask(): Promise<void>
+  pauseTask(): Promise<void>
+  resumeTask(): Promise<void>
+  renameTask(id: string, name: string): Promise<void>
+  removeTask(id: string): Promise<void>
+  onTasks(cb: (tasks: TasksSnapshot) => void): () => void
 }
