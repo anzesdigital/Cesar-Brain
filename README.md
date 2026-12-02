@@ -30,6 +30,8 @@ npm install
 npm run dev
 ```
 
+Desde Electron 45, `npm install` ya no descarga el ejecutable de Electron: lo hace su comando `install-electron`. Este repo lo ejecuta en `postinstall` y antes de `npm run dev`/`preview`. Si ya está descargado, no hace nada. Sin este paso, electron-vite falla con `Electron uninstall`.
+
 ### Con Claude
 
 Una de estas:
