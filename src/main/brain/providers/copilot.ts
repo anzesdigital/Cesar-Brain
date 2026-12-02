@@ -280,7 +280,16 @@ export function quotaToLimit(
   if (total) label += ` (${Math.round(Math.min(used, total))} de ${total}${extra > 0 ? `, +${Math.round(extra)} extra` : ''})`
   return {
     available: true,
-    limits: [{ id: 'premium', label, percent, resetsAt, ...(known ? {} : { resetEstimated: true }) }]
+    limits: [
+      {
+        id: 'premium',
+        label,
+        percent,
+        resetsAt,
+        ...(known ? {} : { resetEstimated: true }),
+        ...(total > 0 ? { used: Math.round(used), total } : {})
+      }
+    ]
   }
 }
 
@@ -339,6 +348,22 @@ export class CopilotProvider implements BrainProvider {
   private models?: { at: number; list: ModelInfo[] }
   /** Session id -> model it used before a cheap turn switched it (only when no brain model is configured). */
   private modelBeforeCheap = new Map<string, string>()
+
+  /** The account's premium quota, read without a session or a model call (costs nothing). */
+  async readLimits(): Promise<{ limits: UsageLimit[]; available: boolean; plan: string } | undefined> {
+    try {
+      const result = await withTimeout((await this.getClient()).rpc.account.getQuota({}), QUOTA_TIMEOUT_MS)
+      const snapshot = result?.quotaSnapshots?.premium_interactions
+      if (!snapshot) return undefined
+      if (!quotaLogged) {
+        quotaLogged = true
+        console.info('[copilot cuota]', JSON.stringify(snapshot))
+      }
+      return { ...quotaToLimit(snapshot), plan: 'Copilot' }
+    } catch {
+      return undefined
+    }
+  }
 
   /** The model for `cheap` runs; undefined when the plan has none at no cost. */
   async freeModel(config: AppConfig): Promise<FreeModel | undefined> {

@@ -267,6 +267,9 @@ export interface UsageLimit {
   resetsAt?: number
   /** The provider gave no usable reset date; `resetsAt` is worked out (e.g. next 1st of the month). */
   resetEstimated?: boolean
+  /** Counted limits (Copilot premium requests): used and allowed this cycle. The bar is worked out from these. */
+  used?: number
+  total?: number
 }
 
 export interface UsageSnapshot {
@@ -358,6 +361,8 @@ export interface BrainApi {
   runAutomation(id: string): Promise<void>
   stopAutomation(id: string): Promise<void>
   getUsage(): Promise<UsageSnapshot>
+  /** Reads the plan limits again without spending anything (Copilot); resolves with the new snapshot. */
+  refreshUsage(): Promise<UsageSnapshot>
   onUsage(cb: (usage: UsageSnapshot) => void): () => void
   getAgents(): Promise<AgentInfo[]>
   getHistory(): Promise<ChatMessage[]>

@@ -273,6 +273,17 @@ async function main(): Promise<void> {
   await usage.load()
   const tasks = new TaskStore(join(app.getPath('userData'), 'tasks.json'))
   await tasks.load()
+  /** Reads the plan limits outside a run when the provider can (free); at most every 30 s. */
+  let limitsReadAt = 0
+  const refreshLimits = async (): Promise<void> => {
+    const provider = providers[config.provider]
+    if (!provider.readLimits || Date.now() - limitsReadAt < 30_000) return
+    limitsReadAt = Date.now()
+    const read = await provider.readLimits()
+    if (!read) return
+    await usage.setLimits(provider.id, read.limits, read.available, read.plan)
+    send('usage', usage.snapshot())
+  }
   /** Runs a task change and tells the window. */
   const taskAction = async (action: () => Promise<unknown>): Promise<void> => {
     await action()
@@ -485,6 +496,10 @@ async function main(): Promise<void> {
   ipcMain.handle('automations:stop', (_e, id: string) => manager.stop(String(id)))
   ipcMain.handle('history:get', () => sessions.messages)
   ipcMain.handle('usage:get', () => usage.snapshot())
+  ipcMain.handle('usage:refresh', async () => {
+    await refreshLimits()
+    return usage.snapshot()
+  })
   ipcMain.handle('status:get', () => status())
   ipcMain.handle('provider:check', () => providers[config.provider].auth())
   ipcMain.handle('repos:add', async () => {
@@ -707,6 +722,8 @@ async function main(): Promise<void> {
   })
 
   createWindow()
+  // The bar should be right from the start, not only after the first message.
+  void refreshLimits()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

@@ -45,6 +45,7 @@ const api: BrainApi = {
   openPath: (path) => ipcRenderer.invoke('path:open', path),
   pathForFile: (file) => webUtils.getPathForFile(file),
   getUsage: () => ipcRenderer.invoke('usage:get'),
+  refreshUsage: () => ipcRenderer.invoke('usage:refresh'),
   onUsage: on('usage'),
   onAgents: on('agents'),
   onStatus: on('status'),

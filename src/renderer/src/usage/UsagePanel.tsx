@@ -126,10 +126,20 @@ function countFor(day: UsageDay | undefined, series: Series, own: Set<string>): 
     .reduce((sum, [, count]) => add(sum, count), EMPTY)
 }
 
+/** Used and allowed of a counted limit; older readings only had them in the label ("538 de 3000"). */
+function countsOf(limit: UsageLimit): { used: number; total: number } | undefined {
+  if (limit.total && limit.used !== undefined) return { used: limit.used, total: limit.total }
+  const m = /\((\d+) de (\d+)/.exec(limit.label)
+  return m && Number(m[2]) > 0 ? { used: Number(m[1]), total: Number(m[2]) } : undefined
+}
+
 function Meter({ limit, now }: { limit: UsageLimit; now: number }) {
+  const counts = countsOf(limit)
   // A window whose reset time has passed is empty again, whatever was last read.
-  const expired = limit.resetsAt !== undefined && limit.resetsAt <= now
-  const percent = expired ? 0 : Math.round(limit.percent)
+  // Counted limits (premium requests) always show the last count read: it is the real figure.
+  const expired = !counts && limit.resetsAt !== undefined && limit.resetsAt <= now
+  const raw = counts ? (counts.used / counts.total) * 100 : limit.percent
+  const percent = expired ? 0 : Math.min(100, Math.round(raw))
   const level = percent >= 95 ? 'critical' : percent >= 80 ? 'warn' : 'ok'
   return (
     <div className="meter">
@@ -151,10 +161,30 @@ function Meter({ limit, now }: { limit: UsageLimit; now: number }) {
       >
         <div className={`meter-fill meter-${level}`} style={{ width: `${percent}%` }} />
       </div>
-      {limit.resetsAt !== undefined && !expired && (
+      {limit.resetsAt !== undefined && limit.resetsAt > now && (
         <p className="meter-note">{untilReset(limit.resetsAt, now, limit.resetEstimated)}</p>
       )}
     </div>
+  )
+}
+
+/** Copilot's monthly count covers the whole account; say how much of it was this app. */
+function PremiumSplit({ usage }: { usage: UsageSnapshot }) {
+  const limit = usage.limits.find((l) => l.id === 'premium')
+  const counts = limit && countsOf(limit)
+  if (!limit || !counts) return null
+  // The cycle started a month before the reset (the 1st when the date is estimated).
+  const reset = limit.resetsAt ? new Date(limit.resetsAt) : undefined
+  const start = reset ? new Date(reset.getFullYear(), reset.getMonth() - 1, reset.getDate()) : undefined
+  const from = start ? dayKey(start) : ''
+  const app = usage.days.filter((d) => d.date >= from).reduce((sum, d) => sum + (d.premiumRequests ?? 0), 0)
+  const outside = Math.max(0, counts.used - app)
+  return (
+    <p className="modal-note">
+      De las {counts.used} de este ciclo{start ? ` (desde el ${start.toLocaleDateString('es', { day: 'numeric', month: 'short' })})` : ''}:{' '}
+      <strong>{formatPremium(app)}</strong> con esta app y <strong>{formatPremium(outside)}</strong> fuera de ella (VS Code, web, CLI…).
+      Los días anteriores a la versión que mide por cuota pueden estar inflados.
+    </p>
   )
 }
 
@@ -177,6 +207,7 @@ function Limits({ usage, now }: { usage: UsageSnapshot; now: number }) {
       {usage.limits.map((limit) => (
         <Meter key={limit.id} limit={limit} now={now} />
       ))}
+      {copilot && <PremiumSplit usage={usage} />}
       {usage.limitsAt && (
         <p className="modal-note">
           Leído a las {new Date(usage.limitsAt).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}. Incluye
@@ -301,6 +332,15 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
     const timer = setInterval(() => setNow(Date.now()), 30000)
     return () => clearInterval(timer)
   }, [])
+
+  // Fresh limits on open (free for Copilot; no-op for Claude).
+  const setUsage = useStore((s) => s.setUsage)
+  useEffect(() => {
+    void window.brain
+      .refreshUsage()
+      .then(setUsage)
+      .catch(() => undefined)
+  }, [setUsage])
 
   const view = useMemo(() => {
     const days = usage?.days ?? []
@@ -522,8 +562,13 @@ export function UsagePanel({ onClose }: { onClose: () => void }) {
 export function UsageButton({ onClick }: { onClick: () => void }) {
   const usage = useStore((s) => s.usage)
   const now = Date.now()
-  const live = (usage?.limits ?? []).filter((l) => l.resetsAt === undefined || l.resetsAt > now)
-  const top = live.length ? Math.round(Math.max(...live.map((l) => l.percent))) : undefined
+  // Same rule as the meters: counted limits (premium) show their count, time windows expire.
+  const percentOf = (l: UsageLimit): number => {
+    const counts = countsOf(l)
+    return Math.min(100, counts ? (counts.used / counts.total) * 100 : l.percent)
+  }
+  const live = (usage?.limits ?? []).filter((l) => countsOf(l) || l.resetsAt === undefined || l.resetsAt > now)
+  const top = live.length ? Math.round(Math.max(...live.map(percentOf))) : undefined
   const level = top === undefined ? 'ok' : top >= 95 ? 'critical' : top >= 80 ? 'warn' : 'ok'
   return (
     <button

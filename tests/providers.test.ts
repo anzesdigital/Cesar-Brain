@@ -329,6 +329,10 @@ describe('Copilot event translation', () => {
     // The bug: used 120 of 300 but remainingPercentage still 100 -> bar at 0 %.
     const [stale] = quotaToLimit({ remainingPercentage: 100, entitlementRequests: 300, usedRequests: 120 }, now).limits
     expect(stale.percent).toBe(40)
+    // The real case: 538 of 3000 -> 18 %, with the counts kept for the bar.
+    const [real] = quotaToLimit({ remainingPercentage: 100, entitlementRequests: 3000, usedRequests: 538 }, now).limits
+    expect(Math.round(real.percent)).toBe(18)
+    expect(real).toMatchObject({ used: 538, total: 3000 })
     // Without counts, a fraction is read as a share.
     expect(quotaToLimit({ remainingPercentage: 0.25 }, now).limits[0].percent).toBe(75)
     // Over the allowance: full bar and the extra in the label.

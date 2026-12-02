@@ -96,6 +96,8 @@ export interface BrainProvider {
   runAgent(req: AgentRunRequest, sink: RunSink): Promise<RunResult>
   auth(): Promise<ProviderAuth>
   dispose?(): Promise<void>
+  /** Reads the plan limits outside a run, at no cost (Copilot); undefined when it cannot. */
+  readLimits?(): Promise<{ limits: UsageLimit[]; available: boolean; plan?: string } | undefined>
   /** A model that costs no premium request, for `cheap` runs (Copilot). */
   freeModel?(config: AppConfig): Promise<FreeModel | undefined>
 }
