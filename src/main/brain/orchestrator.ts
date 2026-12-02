@@ -57,6 +57,10 @@ export interface BrainConfig {
 export interface RunOptions {
   /** Shown under the user's message (e.g. it was sent by a finished job). */
   note?: string
+  /** What the chat shows instead of the prompt (the prompt may carry instructions the user need not see). */
+  display?: string
+  /** Only hands over a job result: the provider may use a model that costs nothing. */
+  cheap?: boolean
 }
 
 const IDLE_DELAY_MS = 3000
@@ -147,7 +151,7 @@ export class BrainOrchestrator {
     const plan = this.resumePlan(provider.id)
 
     const files =filePaths.map((p) => relative(this.config.workspaceDir, p).replace(/\\/g, '/'))
-    const userMessage: ChatMessage = { role: 'user', text: prompt, files, ts: Date.now() }
+    const userMessage: ChatMessage = { role: 'user', text: opts.display ?? prompt, files, ts: Date.now() }
     if (opts.note) userMessage.note = opts.note
     await this.sessions.add(userMessage)
     this.events.message(userMessage)
@@ -181,7 +185,8 @@ export class BrainOrchestrator {
           workspaceDir: this.config.workspaceDir,
           resumeId,
           history,
-          signal: abort.signal
+          signal: abort.signal,
+          ...(opts.cheap ? { cheap: true } : {})
         },
         this.sink(provider.id)
       )
@@ -223,6 +228,10 @@ export class BrainOrchestrator {
     if (result.resumeLost) reply.note = 'Retomada con resumen: la sesión original ya no existe.'
     else if (reopened && plan.mode === 'summary') reply.note = 'Retomada con resumen de los últimos mensajes.'
     else if (reopened && plan.mode === 'full') reply.note = 'Retomada con el contexto completo.'
+    if (result.cheapModel) {
+      const cheapNote = `Leído con ${result.cheapModel} (sin premium request).`
+      reply.note = reply.note ? `${reply.note} ${cheapNote}` : cheapNote
+    }
     await this.sessions.add(reply)
     this.events.message(reply)
     this.events.busy(false)

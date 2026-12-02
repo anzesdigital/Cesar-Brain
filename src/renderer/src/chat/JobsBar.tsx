@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { BRAIN_ID, type JobInfo } from '@shared/types'
+import { BRAIN_ID, USER_JOB_ID, type FreeModel, type JobInfo } from '@shared/types'
 import { useStore } from '../store'
 
 function duration(job: JobInfo, now: number): string {
@@ -28,6 +28,17 @@ export function JobsBar() {
   const setJobs = useStore((s) => s.setJobs)
   const [open, setOpen] = useState<string>()
   const [now, setNow] = useState(Date.now())
+  const provider = useStore((s) => s.status?.provider)
+  /** Model that reads results at no premium cost (Copilot); undefined = none. */
+  const [free, setFree] = useState<FreeModel>()
+
+  useEffect(() => {
+    setFree(undefined)
+    void window.brain
+      .getFreeModel()
+      .then(setFree)
+      .catch(() => setFree(undefined))
+  }, [provider])
 
   // Each conversation has its own jobs.
   useEffect(() => {
@@ -48,7 +59,9 @@ export function JobsBar() {
 
   return (
     <div className="jobsbar">
-      {shown && <JobDetail job={shown} now={now} onClose={() => setOpen(undefined)} />}
+      {shown && (
+        <JobDetail job={shown} now={now} free={free} copilot={provider === 'copilot'} onClose={() => setOpen(undefined)} />
+      )}
       <ul className="jobsbar-chips" aria-label="Trabajos en segundo plano">
         {jobs.map((job) => (
           <li key={job.id}>
@@ -71,13 +84,33 @@ export function JobsBar() {
   )
 }
 
-function JobDetail({ job, now, onClose }: { job: JobInfo; now: number; onClose: () => void }) {
+function JobDetail({
+  job,
+  now,
+  free,
+  copilot,
+  onClose
+}: {
+  job: JobInfo
+  now: number
+  free?: FreeModel
+  copilot: boolean
+  onClose: () => void
+}) {
   const agents = useStore((s) => s.agents)
+  const busy = useStore((s) => s.busy)
   const addJobAttachment = useStore((s) => s.addJobAttachment)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const tailRef = useRef<HTMLPreElement>(null)
-  const agentName = job.agentId === BRAIN_ID ? 'el Cerebro' : (agents.find((a) => a.id === job.agentId)?.name ?? job.agentId)
+  const agentName =
+    job.agentId === BRAIN_ID
+      ? 'el Cerebro'
+      : job.agentId === USER_JOB_ID
+        ? 'ti (!comando)'
+        : (agents.find((a) => a.id === job.agentId)?.name ?? job.agentId)
+  // What sending the result alone costs: nothing with a free model, else one premium request (Copilot).
+  const autoCost = free ? ` (gratis con ${free.name})` : copilot ? ' (gasta 1 premium request)' : ''
   const finished = job.status !== 'running'
 
   // Follow the live output while it runs.
@@ -96,20 +129,10 @@ function JobDetail({ job, now, onClose }: { job: JobInfo; now: number; onClose: 
     }
   }
 
-  const attach = async (): Promise<void> => {
-    setError('')
-    try {
-      const text = await window.brain.attachJob(job.id)
-      addJobAttachment({
-        id: job.id,
-        label: job.label,
-        title: `${job.label} ${ICON[job.status]} ${headline(job)}`,
-        text
-      })
-      onClose()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+  // Marked as used when the message is sent.
+  const attach = (): void => {
+    addJobAttachment({ id: job.id, label: job.label, title: `${job.label} ${ICON[job.status]} ${headline(job)}` })
+    onClose()
   }
 
   const act = (fn: () => Promise<void>) => () => {
@@ -153,21 +176,40 @@ function JobDetail({ job, now, onClose }: { job: JobInfo; now: number; onClose: 
           </button>
         )}
         {finished && job.status !== 'stopped' && (
-          <button type="button" className="btn-primary" onClick={() => void attach()}>
-            {job.consumed ? 'Añadir otra vez' : 'Añadir al contexto'}
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={attach}
+            title="Va con el próximo mensaje que escribas: no gasta una petición aparte"
+          >
+            {job.consumed ? 'Añadir otra vez a mi mensaje' : 'Añadir a mi próximo mensaje'}
+          </button>
+        )}
+        {finished && job.status !== 'stopped' && free && (
+          <button
+            type="button"
+            className="btn-ghost"
+            disabled={busy}
+            title={busy ? 'Espera a que el Cerebro termine' : `Lo lee ${free.name}, que no gasta premium requests`}
+            onClick={act(async () => {
+              await window.brain.send('', [], [job.id])
+              onClose()
+            })}
+          >
+            Que lo revise ya (gratis · {free.name})
           </button>
         )}
         <button type="button" className="btn-ghost" onClick={act(() => window.brain.openJobLog(job.id))}>
           Ver log completo
         </button>
         {!job.consumed && job.status !== 'stopped' && (
-          <label className="job-auto" title="Al terminar, el Cerebro recibe el resultado y sigue solo">
+          <label className="job-auto" title={`Al terminar, el Cerebro recibe el resultado y sigue solo${autoCost}`}>
             <input
               type="checkbox"
               checked={job.autoContinue}
               onChange={(e) => void window.brain.setJobAuto(job.id, e.target.checked)}
             />
-            Continuar solo al terminar
+            Continuar solo al terminar{autoCost}
           </label>
         )}
         <button

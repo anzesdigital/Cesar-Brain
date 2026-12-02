@@ -6,7 +6,7 @@ import {
   type MCPServerConfig,
   type PermissionHandler
 } from '@microsoft/copilot-sdk'
-import { BRAIN_ID, type ProviderAuth, type TokenCount, type UsageLimit } from '@shared/types'
+import { BRAIN_ID, type FreeModel, type ProviderAuth, type TokenCount, type UsageLimit } from '@shared/types'
 import { resolveModel, type AppConfig } from '../../config'
 import { delegationGuide, tierModels } from './guide'
 import type { McpServer } from '../../mcp'
@@ -24,6 +24,8 @@ import {
 } from './types'
 
 const QUOTA_TIMEOUT_MS = 5000
+/** How long the model list (and its prices) is trusted. */
+const MODELS_TTL_MS = 10 * 60_000
 /** The quota read before a run must not hold the user's message for long. */
 const QUOTA_BEFORE_TIMEOUT_MS = 3000
 /** Model calls that Copilot bills as a premium request (others are tool follow-ups). */
@@ -305,6 +307,28 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
 
 let quotaLogged = false
 
+/** The parts of a Copilot model this app reads. */
+export interface ModelInfo {
+  id: string
+  name?: string
+  billing?: { multiplier?: number }
+  policy?: { state?: string }
+  capabilities?: { limits?: { max_context_window_tokens?: number } }
+}
+
+/**
+ * A model that costs no premium request (multiplier 0) and is enabled.
+ * `preferred` wins when it is one of them; otherwise the one with the largest context.
+ */
+export function pickFreeModel(models: ModelInfo[], preferred?: string): FreeModel | undefined {
+  const free = models.filter(
+    (m) => m.billing?.multiplier === 0 && (!m.policy?.state || m.policy.state === 'enabled')
+  )
+  const context = (m: ModelInfo): number => m.capabilities?.limits?.max_context_window_tokens ?? 0
+  const chosen = free.find((m) => m.id === preferred) ?? [...free].sort((a, b) => context(b) - context(a))[0]
+  return chosen ? { id: chosen.id, name: chosen.name || chosen.id } : undefined
+}
+
 export class CopilotProvider implements BrainProvider {
   readonly id = 'copilot' as const
   delegationText(config: AppConfig): string {
@@ -312,6 +336,23 @@ export class CopilotProvider implements BrainProvider {
   }
 
   private client?: Promise<CopilotClient>
+  private models?: { at: number; list: ModelInfo[] }
+  /** Session id -> model it used before a cheap turn switched it (only when no brain model is configured). */
+  private modelBeforeCheap = new Map<string, string>()
+
+  /** The model for `cheap` runs; undefined when the plan has none at no cost. */
+  async freeModel(config: AppConfig): Promise<FreeModel | undefined> {
+    try {
+      if (!this.models || Date.now() - this.models.at > MODELS_TTL_MS) {
+        const list = (await withTimeout((await this.getClient()).listModels(), QUOTA_TIMEOUT_MS)) as ModelInfo[] | undefined
+        if (!list) return undefined
+        this.models = { at: Date.now(), list }
+      }
+      return pickFreeModel(this.models.list, config.models.copilot.jobs)
+    } catch {
+      return undefined
+    }
+  }
 
   private getClient(): Promise<CopilotClient> {
     if (!this.client) {
@@ -371,6 +412,7 @@ export class CopilotProvider implements BrainProvider {
     let resumeLost = false
     let before: QuotaSnapshot | undefined
     let after: QuotaSnapshot | undefined
+    let cheap: FreeModel | undefined
     try {
       const client = await this.getClient()
       const onRequest: PermissionHandler = async (request) => {
@@ -413,7 +455,13 @@ export class CopilotProvider implements BrainProvider {
           }
         }
       }
-      const model = (solo && resolveModel(req.config, 'copilot', solo.spec.model)) || req.config.models.copilot.brain
+      cheap = req.cheap ? await this.freeModel(req.config) : undefined
+      // Without a configured brain model, a session that had a cheap turn goes back to the model it had before.
+      const normal =
+        (solo && resolveModel(req.config, 'copilot', solo.spec.model)) ||
+        req.config.models.copilot.brain ||
+        (req.resumeId ? this.modelBeforeCheap.get(req.resumeId) : undefined)
+      const model = cheap?.id || normal
       if (model) options.model = model
 
       let prompt = req.resumeId ? req.prompt : withHistory(req.prompt, req.history)
@@ -425,6 +473,14 @@ export class CopilotProvider implements BrainProvider {
           prompt = withHistory(req.prompt, req.history)
         }
       }
+      // A resumed session keeps the model it last used: set it again, so a cheap turn
+      // does not stick and a normal one does not stay on the cheap model.
+      if (session && cheap && !this.modelBeforeCheap.has(session.sessionId)) {
+        const current = await session.rpc.model.getCurrent().catch(() => undefined)
+        if (current?.modelId && current.modelId !== cheap.id) this.modelBeforeCheap.set(session.sessionId, current.modelId)
+      }
+      if (session && model) await session.setModel(model).catch(() => undefined)
+      if (session && !cheap) this.modelBeforeCheap.delete(session.sessionId)
       session ??= await client.createSession(options)
       sink.sessionId(session.sessionId)
       // Read the allowance before the request, to know what this run really spent.
@@ -481,7 +537,8 @@ export class CopilotProvider implements BrainProvider {
       sessionId: session?.sessionId,
       premiumRequests: premium,
       premiumByAgent: splitPremium(translator.premiumByAgent, premium, solo?.info.id ?? BRAIN_ID),
-      ...(resumeLost ? { resumeLost } : {})
+      ...(resumeLost ? { resumeLost } : {}),
+      ...(cheap ? { cheapModel: cheap.name } : {})
     }
   }
 

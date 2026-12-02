@@ -8,6 +8,7 @@ import {
   type PointerEvent
 } from 'react'
 import type { IncomingFile } from '@shared/types'
+import { parseBang } from '@shared/bang'
 import { useStore } from '../store'
 
 interface Attachment {
@@ -151,15 +152,32 @@ export function InputBar() {
   }
 
   const submit = async (): Promise<void> => {
+    // `!command` runs in the background without the brain: allowed even while it is busy.
+    const bang = attachments.length === 0 && jobAttachments.length === 0 ? parseBang(text) : undefined
+    if (bang) {
+      setError('')
+      if (!bang.command) {
+        setError('Escribe el comando después de ! (p. ej. !mvn test o !@repo mvn test).')
+        return
+      }
+      try {
+        await window.brain.runJob(bang.command, bang.repo)
+        setText('')
+      } catch (err) {
+        setError(`No se pudo lanzar: ${(err as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`)
+      }
+      return
+    }
     if (busy || (!text.trim() && attachments.length === 0 && jobAttachments.length === 0)) return
     setError('')
     try {
       const files = await Promise.all(attachments.map(toIncoming))
-      const results = jobAttachments.map((j) => j.text)
-      const prompt = results.length
-        ? [text.trim() || 'Revisa el resultado de este trabajo y dime qué ha pasado.', ...results].join('\n\n---\n')
-        : text
-      await window.brain.send(prompt, files)
+      // Only the ids: the main process gives the brain the file paths, not the output.
+      await window.brain.send(
+        text,
+        files,
+        jobAttachments.map((j) => j.id)
+      )
       setText('')
       setAttachments([])
       clearJobAttachments()
@@ -225,7 +243,7 @@ export function InputBar() {
       {(attachments.length > 0 || jobAttachments.length > 0) && (
         <ul className="attachments">
           {jobAttachments.map((j) => (
-            <li key={`job-${j.id}`} className="attachment-job" title={j.text}>
+            <li key={`job-${j.id}`} className="attachment-job" title="El Cerebro leerá el resumen y el log; no se copian en el chat">
               ⚙ {j.title}
               <button type="button" aria-label={`Quitar resultado de ${j.label}`} onClick={() => removeJobAttachment(j.id)}>
                 ×
@@ -269,7 +287,7 @@ export function InputBar() {
           onKeyDown={onKeyDown}
           onPaste={onPaste}
           rows={2}
-          placeholder={dragging ? 'Suelta los archivos aquí' : 'Pídele algo al Cerebro… (Enter envía, Shift+Enter salto de línea)'}
+          placeholder={dragging ? 'Suelta los archivos aquí' : 'Pídele algo al Cerebro… (Enter envía, Shift+Enter salto de línea · !comando lo ejecuta en segundo plano sin gastar)'}
           aria-label="Mensaje para el Cerebro"
         />
         {busy ? (

@@ -20,7 +20,6 @@ export interface JobAttachment {
   label: string
   /** Pill text, e.g. "✗ 3 de 120 tests fallan". */
   title: string
-  text: string
 }
 
 interface State {

@@ -126,12 +126,18 @@ describe('JobManager', () => {
     expect(done.status).toBe('ok')
     expect(manager.list('c1')).toHaveLength(1)
     expect(manager.list('c2')).toHaveLength(0)
-    const text = manager.consume(job.id)
-    expect(text).toContain('Comando: echo hola')
-    expect(text).toContain('hola')
+    const brief = manager.consume(job.id)
+    // The chat gets one line; the brain gets paths, not the output.
+    expect(brief.display).toBe('⚙ Trabajo #1 · echo hola: ✓ terminó bien')
+    expect(brief.prompt).toContain('Comando: echo hola')
+    expect(brief.prompt).toContain(done.summaryFile)
+    expect(brief.prompt).toContain(done.logFile)
+    // The output ("hola") is only in the files, not in the prompt.
+    expect(brief.prompt.split('\n').some((l) => l.trim() === 'hola')).toBe(false)
     expect(manager.get(job.id)!.consumed).toBe(true)
     await new Promise((r) => setTimeout(r, 50))
     expect(await readFile(done.logFile, 'utf8')).toContain('hola')
+    expect(await readFile(done.summaryFile, 'utf8')).toContain('hola')
   })
 
   it('runs a real command and streams its output', async () => {

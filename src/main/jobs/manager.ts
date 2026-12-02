@@ -1,4 +1,4 @@
-import { createWriteStream, mkdirSync, type WriteStream } from 'node:fs'
+import { createWriteStream, mkdirSync, writeFileSync, type WriteStream } from 'node:fs'
 import { join } from 'node:path'
 import type { JobInfo, JobSettings } from '@shared/types'
 import { runCommand } from '../automations/runner'
@@ -63,6 +63,7 @@ export class JobManager {
       startedAt: Date.now(),
       tail: '',
       logFile,
+      summaryFile: logFile.replace(/\.log$/, '.resumen.txt'),
       autoContinue: settings.autoContinue,
       consumed: false
     }
@@ -92,6 +93,12 @@ export class JobManager {
         entry.headline = stopped ? 'detenido' : headline
         info.headline = entry.headline
         log?.end(`\n\n# ${info.status} (${Math.round((info.endedAt - info.startedAt) / 1000)} s)\n`)
+        // The brain reads this file instead of getting the output in the chat.
+        try {
+          writeFileSync(info.summaryFile, resultText(info, entry.headline), 'utf8')
+        } catch {
+          // Without it the brain still has the full log.
+        }
         this.deps.events.update({ ...info })
         if (this.jobs.has(id)) this.deps.events.finished({ ...info }, entry.headline)
       })
@@ -141,20 +148,23 @@ export class JobManager {
     this.deps.events.update({ ...entry.info })
   }
 
-  /** Marks the result as handed to the brain and returns the text for the prompt. */
-  consume(id: string): string {
+  /**
+   * Marks the result as handed to the brain. `prompt` only points at the files
+   * (the brain reads them); `display` is the one line shown in the chat.
+   */
+  consume(id: string): JobBrief {
     const entry = this.jobs.get(id)
     if (!entry) throw new Error('Ese trabajo ya no existe.')
     entry.info.consumed = true
     this.deps.events.update({ ...entry.info })
-    return resultText(entry.info, entry.headline)
+    return jobBrief(entry.info, entry.headline)
   }
 
   /** Short state for the brain's job_status tool. */
   statusText(id: string): string {
     const entry = this.jobs.get(id)
     if (!entry) return `No existe el trabajo #${id}.`
-    if (entry.info.status !== 'running') return resultText(entry.info, entry.headline)
+    if (entry.info.status !== 'running') return jobBrief(entry.info, entry.headline).prompt
     const secs = Math.round((Date.now() - entry.info.startedAt) / 1000)
     return `Trabajo #${id} (${entry.info.label}) sigue en marcha (${secs} s).\nÚltimas líneas:\n${lastLines(entry.raw, 15)}`
   }
@@ -187,6 +197,30 @@ export function isLongCommand(command: string, patterns: readonly string[]): boo
       return false
     }
   })
+}
+
+export interface JobBrief {
+  prompt: string
+  display: string
+}
+
+const ICON: Record<JobInfo['status'], string> = { running: '…', ok: '✓', failed: '✗', stopped: '■' }
+
+/** A finished job for the brain (file paths, not the output) and for the chat (one line). */
+export function jobBrief(job: JobInfo, headline?: string): JobBrief {
+  const secs = job.endedAt ? Math.round((job.endedAt - job.startedAt) / 1000) : undefined
+  const state = `${STATUS_TEXT[job.status]}${headline ? ` — ${headline}` : ''}${secs !== undefined ? ` (${secs} s)` : ''}`
+  return {
+    display: `⚙ Trabajo #${job.id} · ${job.label}: ${ICON[job.status]} ${headline ?? STATUS_TEXT[job.status]}`,
+    prompt: [
+      `[Trabajo en segundo plano #${job.id} · ${job.label} · ${state}]`,
+      `Comando: ${job.command} (en ${job.cwd})`,
+      `Resumen: ${job.summaryFile}`,
+      `Log completo: ${job.logFile}`,
+      'Lee el resumen con Read. Del log completo lee solo lo que necesites (Grep, u offset/limit: puede ser enorme). ' +
+        'No copies el resumen ni el log en tu respuesta: cuenta solo lo relevante, en pocas líneas.'
+    ].join('\n')
+  }
 }
 
 /** What the brain reads about a finished job. */

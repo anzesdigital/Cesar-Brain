@@ -1,4 +1,4 @@
-import type { ProviderAuth, ProviderId, TokenCount, UsageLimit } from '@shared/types'
+import type { FreeModel, ProviderAuth, ProviderId, TokenCount, UsageLimit } from '@shared/types'
 import type { AppConfig } from '../../config'
 import type { McpCatalog } from '../../mcp'
 import type { AgentRecord } from '../registry'
@@ -6,6 +6,8 @@ import type { AgentRecord } from '../registry'
 export interface RunRequest {
   /** User prompt, attachments already listed. */
   prompt: string
+  /** The turn only hands over a job result: use a model that costs no premium request, if there is one. */
+  cheap?: boolean
   /** Brain prompt with roster, memory and delegation text filled in. */
   systemPrompt: string
   agents: AgentRecord[]
@@ -81,6 +83,8 @@ export interface RunResult {
   premiumByAgent?: Record<string, number>
   /** `resumeId` could not be resumed, so the run started fresh with `history`. */
   resumeLost?: boolean
+  /** Name of the no-cost model used for a `cheap` run. */
+  cheapModel?: string
 }
 
 export interface BrainProvider {
@@ -92,4 +96,6 @@ export interface BrainProvider {
   runAgent(req: AgentRunRequest, sink: RunSink): Promise<RunResult>
   auth(): Promise<ProviderAuth>
   dispose?(): Promise<void>
+  /** A model that costs no premium request, for `cheap` runs (Copilot). */
+  freeModel?(config: AppConfig): Promise<FreeModel | undefined>
 }

@@ -21,7 +21,7 @@ const api: BrainApi = {
   getAgents: () => ipcRenderer.invoke('agents:get'),
   getHistory: () => ipcRenderer.invoke('history:get'),
   getStatus: () => ipcRenderer.invoke('status:get'),
-  send: (prompt, files) => ipcRenderer.invoke('brain:send', prompt, files),
+  send: (prompt, files, jobs) => ipcRenderer.invoke('brain:send', prompt, files, jobs ?? []),
   stop: () => ipcRenderer.invoke('brain:stop'),
   newConversation: () => ipcRenderer.invoke('brain:new'),
   setApiKey: (key) => ipcRenderer.invoke('apikey:set', key),
@@ -63,7 +63,6 @@ const api: BrainApi = {
   stopJob: (id) => ipcRenderer.invoke('jobs:stop', id),
   dismissJob: (id) => ipcRenderer.invoke('jobs:dismiss', id),
   setJobAuto: (id, auto) => ipcRenderer.invoke('jobs:auto', id, auto),
-  attachJob: (id) => ipcRenderer.invoke('jobs:attach', id),
   openJobLog: (id) => ipcRenderer.invoke('jobs:open-log', id),
   setJobSettings: (settings) => ipcRenderer.invoke('jobs:settings', settings),
   onJob: on('job'),
@@ -75,7 +74,9 @@ const api: BrainApi = {
   resumeTask: () => ipcRenderer.invoke('tasks:resume'),
   renameTask: (id, name) => ipcRenderer.invoke('tasks:rename', id, name),
   removeTask: (id) => ipcRenderer.invoke('tasks:remove', id),
-  onTasks: on('tasks')
+  onTasks: on('tasks'),
+  runJob: (command, repo) => ipcRenderer.invoke('jobs:run', command, repo),
+  getFreeModel: () => ipcRenderer.invoke('provider:free-model')
 }
 
 contextBridge.exposeInMainWorld('brain', api)

@@ -74,7 +74,7 @@ Si un encargo es sobre uno de estos repos, pásale al agente su nombre y su ruta
 
 ## Comandos largos (builds, tests)
 
-Los comandos que tardan minutos (`mvn test`, `gradle build`, `npm test`, suites de tests, builds completos) no se ejecutan con Bash: bloquearían a {{USER}}. Lánzalos con `mcp__brain-jobs__run_background` (comando, `cwd` = ruta absoluta del repo, `label` corto), di en una línea qué has lanzado y termina tu respuesta. No esperes ni consultes su estado: {{USER}} verá el progreso encima del chat y te pasará el resultado cuando acabe. Si delegas un encargo que incluye un comando así, recuérdaselo al agente.
+Los comandos que tardan minutos (`mvn test`, `gradle build`, `npm test`, suites de tests, builds completos) no se ejecutan con Bash: bloquearían a {{USER}}. Lánzalos con `mcp__brain-jobs__run_background` (comando, `cwd` = ruta absoluta del repo, `label` corto), di en una línea qué has lanzado y termina tu respuesta. No esperes ni consultes su estado: {{USER}} verá el progreso encima del chat y te pasará el resultado cuando acabe. Si delegas un encargo que incluye un comando así, recuérdaselo al agente. Si {{USER}} solo quiere ejecutar un comando largo, recuérdale que puede escribir `!comando` (o `!@repo comando`) en el chat: se lanza sin pasar por ti y no gasta.
 
 ## Archivos
 

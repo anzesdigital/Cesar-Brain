@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url'
 import chokidar from 'chokidar'
 import {
   SKINS,
+  USER_JOB_ID,
+  type ChatMessage,
   type AgentState,
   type AppStatus,
   type ConversationState,
@@ -20,7 +22,7 @@ import {
   type ResumeMode,
   type SkinId
 } from '@shared/types'
-import { BrainOrchestrator } from './brain/orchestrator'
+import { BrainOrchestrator, type RunOptions } from './brain/orchestrator'
 import { isInside, PermissionGate } from './brain/permissions'
 import { ClaudeProvider } from './brain/providers/claude'
 import { CopilotProvider } from './brain/providers/copilot'
@@ -434,9 +436,9 @@ async function main(): Promise<void> {
     await running
   }
   /** Starts a brain run without waiting for it; progress and the answer arrive as events. */
-  const startRun = (text: string, paths: string[], note?: string): void => {
+  const startRun = (text: string, paths: string[], opts: RunOptions = {}): void => {
     running = brain
-      .run(text, paths, note ? { note } : {})
+      .run(text, paths, opts)
       .catch((err) => {
         console.error('[cerebro]', err)
       })
@@ -452,8 +454,12 @@ async function main(): Promise<void> {
       const id = autoQueue.shift()!
       const job = jobManager.get(id)
       if (!job || job.consumed || job.conversationId !== sessions.id) continue
-      const text = jobManager.consume(id)
-      startRun(text, [], `Enviado automáticamente al terminar el trabajo #${id} (${job.label}).`)
+      const brief = jobManager.consume(id)
+      startRun(brief.prompt, [], {
+        cheap: true,
+        display: brief.display,
+        note: `Enviado automáticamente al terminar el trabajo #${id}.`
+      })
       return
     }
   }
@@ -573,12 +579,26 @@ async function main(): Promise<void> {
     send('usage', usage.snapshot())
     await reload()
   })
-  ipcMain.handle('brain:send', async (_e, prompt: string, files: IncomingFile[]) => {
+  ipcMain.handle('brain:send', async (_e, prompt: string, files: IncomingFile[], jobIds: string[] = []) => {
     const text = String(prompt ?? '').trim()
-    if (!text && files.length === 0) return
+    const ids = Array.isArray(jobIds) ? jobIds.map(String) : []
+    if (!text && files.length === 0 && ids.length === 0) return
     const paths = await Promise.all(files.map(receiveFile))
+    // Job results travel as file paths; the chat shows one line per job, not the output.
+    const briefs = ids.flatMap((id) => (jobManager.get(id) ? [jobManager.consume(id)] : []))
+    const ask = text || (briefs.length ? 'Revisa el resultado y dime qué ha pasado.' : 'Revisa los archivos adjuntos.')
     // Not awaited: progress and the final answer arrive as events.
-    startRun(text || 'Revisa los archivos adjuntos.', paths)
+    startRun(
+      [ask, ...briefs.map((b) => b.prompt)].join('\n\n'),
+      paths,
+      briefs.length
+        ? {
+            display: [text, ...briefs.map((b) => b.display)].filter(Boolean).join('\n'),
+            // Nothing but job results: read them with a model that costs no premium request.
+            ...(text ? {} : { cheap: true })
+          }
+        : {}
+    )
   })
   ipcMain.handle('tasks:get', () => tasks.snapshot())
   ipcMain.handle('tasks:start', (_e, name: string) => taskAction(() => tasks.start(String(name ?? ''))))
@@ -589,6 +609,27 @@ async function main(): Promise<void> {
     taskAction(() => tasks.rename(String(id), String(name ?? '')))
   )
   ipcMain.handle('tasks:remove', (_e, id: string) => taskAction(() => tasks.remove(String(id))))
+  // `!command` from the input: the user's own command, run without the brain (no model, no cost).
+  ipcMain.handle('jobs:run', async (_e, command: string, repoName?: string) => {
+    const cmd = String(command ?? '').trim()
+    if (!cmd) throw new Error('Escribe el comando después de !')
+    let cwd = home.workspaceDir
+    if (repoName) {
+      const repo = config.repos.find((r) => r.name === String(repoName))
+      if (!repo) throw new Error(`No hay ningún repo llamado "${String(repoName)}" en Ajustes.`)
+      cwd = repo.path
+    }
+    const job = jobManager.start({ conversationId: sessions.id, agentId: USER_JOB_ID, command: cmd, cwd })
+    const note: ChatMessage = {
+      role: 'user',
+      text: `!${repoName ? `@${String(repoName)} ` : ''}${cmd}`,
+      note: `Lanzado en segundo plano como trabajo #${job.id}, sin pasar por el Cerebro.`,
+      ts: Date.now()
+    }
+    await sessions.add(note)
+    send('message', note)
+  })
+  ipcMain.handle('provider:free-model', () => providers[config.provider].freeModel?.(config))
   ipcMain.handle('jobs:list', () => jobManager.list(sessions.id))
   ipcMain.handle('jobs:stop', (_e, id: string) => jobManager.stop(String(id)))
   ipcMain.handle('jobs:dismiss', (_e, id: string) => jobManager.dismiss(String(id)))
@@ -601,7 +642,6 @@ async function main(): Promise<void> {
       drainAuto()
     }
   })
-  ipcMain.handle('jobs:attach', (_e, id: string) => jobManager.consume(String(id)))
   ipcMain.handle('jobs:open-log', async (_e, id: string) => {
     const job = jobManager.get(String(id))
     if (job && isInside(job.logFile, jobLogsDir)) await shell.openPath(job.logFile)

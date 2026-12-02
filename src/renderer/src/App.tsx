@@ -382,6 +382,7 @@ function JobSettingsBlock() {
           Límite
           <input
             type="number"
+            className="job-timeout"
             min={1}
             max={1440}
             defaultValue={settings.timeoutMin}
@@ -389,7 +390,6 @@ function JobSettingsBlock() {
               const value = Number(e.target.value)
               if (value > 0 && value !== settings.timeoutMin) void save({ timeoutMin: value })
             }}
-            style={{ width: 70 }}
           />
           min
         </label>

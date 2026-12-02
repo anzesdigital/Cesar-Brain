@@ -976,10 +976,31 @@ button:disabled {
 }
 
 .job-patterns {
+  display: block;
   width: 100%;
   margin: 6px 0;
+  padding: 6px 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 2px solid var(--line);
   font-family: var(--font-ui);
   font-size: 12px;
+  resize: vertical;
+}
+
+.job-patterns:focus,
+.job-timeout:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* Minutes field: small, not the full-width input of the modal. */
+.modal .job-timeout {
+  width: 80px;
+  padding: 4px 6px;
+  background: var(--bg);
+  color: var(--text);
+  border: 2px solid var(--line);
 }
 
 /* ---------- Output panel ---------- */
@@ -1767,11 +1788,22 @@ button:disabled {
   font-size: 12px;
 }
 
-.usage-legend li,
-.usage-table tbody th {
+.usage-legend li {
   display: flex;
   align-items: center;
   gap: 6px;
+}
+
+/* Table cells must stay table cells, or the columns stop lining up. */
+.usage-table tbody th {
+  text-align: left;
+  vertical-align: middle;
+}
+
+.usage-table tbody th i {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -1px;
 }
 
 .usage-legend i,
@@ -2555,8 +2587,23 @@ button:disabled {
   margin-bottom: 6px;
 }
 
-.task-pop input {
+.task-pop input,
+.task-table input {
   width: 100%;
+  padding: 6px 8px;
+  background: var(--bg);
+  color: var(--text);
+  border: 2px solid var(--line);
+}
+
+.task-pop input:focus,
+.task-table input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.task-pop input::placeholder {
+  color: var(--muted);
 }
 
 .task-pop-title {
@@ -2609,6 +2656,29 @@ button:disabled {
 
 .task-table td {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Real table cells: the flex rule of the other usage tables would break the columns. */
+.task-table tbody th {
+  display: table-cell;
+  text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+
+.task-table td,
+.task-table th {
+  vertical-align: middle;
+}
+
+/* Delete column: as narrow as its button. */
+.task-table th:last-child,
+.task-table td:last-child {
+  width: 1%;
+  padding-left: 2px;
+  padding-right: 2px;
+  text-align: center;
 }
 
 .task-remove {

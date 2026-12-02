@@ -1,6 +1,14 @@
 import type { TasksSnapshot } from './tasks'
 
 export const BRAIN_ID = 'cerebro'
+/** Agent id of background jobs the user launched with `!command`. */
+export const USER_JOB_ID = 'usuario'
+
+/** A model that costs no premium request (Copilot multiplier 0). */
+export interface FreeModel {
+  id: string
+  name: string
+}
 
 export type AgentState = 'idle' | 'thinking' | 'working' | 'asking' | 'done' | 'error'
 
@@ -184,6 +192,8 @@ export interface JobInfo {
   headline?: string
   /** Full output on disk. */
   logFile: string
+  /** Short result on disk, written when the job ends; the brain reads it. */
+  summaryFile: string
   autoContinue: boolean
   /** Its result was already handed to the brain. */
   consumed: boolean
@@ -352,7 +362,8 @@ export interface BrainApi {
   getAgents(): Promise<AgentInfo[]>
   getHistory(): Promise<ChatMessage[]>
   getStatus(): Promise<AppStatus>
-  send(prompt: string, files: IncomingFile[]): Promise<void>
+  /** `jobs`: finished background jobs whose results go with the message (by file path, not inline). */
+  send(prompt: string, files: IncomingFile[], jobs?: string[]): Promise<void>
   stop(): Promise<void>
   newConversation(): Promise<void>
   setApiKey(key: string): Promise<void>
@@ -409,8 +420,6 @@ export interface BrainApi {
   /** Hides a finished job from the bar. */
   dismissJob(id: string): Promise<void>
   setJobAuto(id: string, auto: boolean): Promise<void>
-  /** Marks the job as handed to the brain and resolves with the text to attach. */
-  attachJob(id: string): Promise<string>
   openJobLog(id: string): Promise<void>
   /** Saves config.json `jobs`. */
   setJobSettings(settings: JobSettings): Promise<void>
@@ -427,4 +436,8 @@ export interface BrainApi {
   renameTask(id: string, name: string): Promise<void>
   removeTask(id: string): Promise<void>
   onTasks(cb: (tasks: TasksSnapshot) => void): () => void
+  /** Runs a command typed as `!command` in the background, without the brain. `repo` = configured repo name. */
+  runJob(command: string, repo?: string): Promise<void>
+  /** The model job results are read with at no premium cost, if the provider has one. */
+  getFreeModel(): Promise<FreeModel | undefined>
 }

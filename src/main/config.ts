@@ -21,6 +21,8 @@ export interface ProviderModels {
   brain: string
   /** Agent `model:` aliases -> real model id for this provider. */
   aliases: Record<string, string>
+  /** Copilot: model for turns that only hand over a job result; empty = the first one that costs no premium request. */
+  jobs?: string
 }
 
 export interface AppConfig {
@@ -47,7 +49,8 @@ export interface AppConfig {
 const modelsSchema = z
   .object({
     brain: z.string().optional(),
-    aliases: z.record(z.string(), z.string()).optional()
+    aliases: z.record(z.string(), z.string()).optional(),
+    jobs: z.string().optional()
   })
   .optional()
 
@@ -214,7 +217,8 @@ export function parseConfig(raw: unknown): AppConfig {
   const base = defaultConfig()
   const models = (id: ProviderId): ProviderModels => ({
     brain: data.models?.[id]?.brain?.trim() ?? base.models[id].brain,
-    aliases: { ...base.models[id].aliases, ...(data.models?.[id]?.aliases ?? {}) }
+    aliases: { ...base.models[id].aliases, ...(data.models?.[id]?.aliases ?? {}) },
+    ...(data.models?.[id]?.jobs?.trim() ? { jobs: data.models[id]!.jobs!.trim() } : {})
   })
   return {
     provider: data.provider ?? base.provider,
