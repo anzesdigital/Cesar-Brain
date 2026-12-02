@@ -1,5 +1,6 @@
 import {
   CopilotClient,
+  defineTool,
   type CopilotSession,
   type CreateSessionOptions,
   type CustomAgentConfig,
@@ -24,6 +25,12 @@ import {
 } from './types'
 
 const QUOTA_TIMEOUT_MS = 5000
+const JOB_TOOL_NAMES = new Set(['run_background', 'job_status'])
+/** Copilot's built-in shell tools (the command is in `command`). */
+const SHELL_TOOLS = new Set(['powershell', 'bash'])
+const LONG_COMMAND_REASON =
+  'Este comando tarda mucho y bloquearía al Cerebro. Lánzalo con la herramienta run_background ' +
+  '(mismo comando, cwd = la carpeta donde se ejecuta, label corto) y termina tu respuesta: el usuario recibirá el resultado al acabar.'
 /** How long the model list (and its prices) is trusted. */
 const MODELS_TTL_MS = 10 * 60_000
 /** The quota read before a run must not hold the user's message for long. */
@@ -44,14 +51,16 @@ export function toCopilotMcp(server: McpServer): MCPServerConfig {
 }
 
 /** agent.md -> Copilot custom agent. */
-export function toCopilotAgent(agent: AgentRecord, model: string | undefined): CustomAgentConfig {
+export function toCopilotAgent(agent: AgentRecord, model: string | undefined, jobs = true): CustomAgentConfig {
   const { spec, info } = agent
+  // Without background jobs in this session (automations), the job tools do not exist.
+  const tools = toCopilotTools(spec.tools, spec.mcp)?.filter((t) => jobs || !JOB_TOOL_NAMES.has(t))
   const config: CustomAgentConfig = {
     name: info.id,
     displayName: info.name,
     description: spec.description,
     prompt: spec.prompt,
-    tools: toCopilotTools(spec.tools, spec.mcp) ?? null
+    tools: tools ?? null
   }
   if (model) config.model = model
   return config
@@ -316,6 +325,50 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined>
 
 let quotaLogged = false
 
+/** run_background / job_status as Copilot tools; they ask like a shell command does. */
+function jobTools(sink: RunSink, translator: CopilotTranslator) {
+  return [
+    defineTool<{ command: string; cwd?: string; label?: string }>('run_background', {
+      description:
+        'Ejecuta un comando largo (builds, suites de tests: mvn test, gradle build, npm test…) en segundo plano y vuelve al instante. ' +
+        'El usuario ve su estado encima del chat y recibe el resultado al terminar. Tras lanzarlo, NO esperes ni consultes en bucle: ' +
+        'termina tu respuesta diciendo qué has lanzado.',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string', description: 'Comando completo, igual que lo pasarías a la shell.' },
+          cwd: { type: 'string', description: 'Carpeta (ruta absoluta) donde ejecutarlo, p. ej. la raíz del repo.' },
+          label: { type: 'string', description: 'Nombre corto para el usuario, p. ej. "mvn test (core)".' }
+        },
+        required: ['command']
+      },
+      // The app asks itself, with the same rules as any shell command.
+      skipPermission: true,
+      handler: async (args, invocation) => {
+        const agentId = translator.ownerOf(invocation.toolCallId)
+        const command = String(args?.command ?? '')
+        const allowed = await sink.authorize(agentId, 'Bash', { command, cwd: args?.cwd })
+        if (allowed !== true) return denialMessage(allowed)
+        try {
+          return await sink.startJob!(agentId, { command, cwd: args?.cwd, label: args?.label })
+        } catch (err) {
+          return `No se pudo lanzar: ${(err as Error).message}`
+        }
+      }
+    }),
+    defineTool<{ id: string }>('job_status', {
+      description: 'Estado de un trabajo lanzado con run_background. Úsalo solo si el usuario lo pide; no hagas polling.',
+      parameters: {
+        type: 'object',
+        properties: { id: { type: 'string', description: 'Número del trabajo, p. ej. "3".' } },
+        required: ['id']
+      },
+      skipPermission: true,
+      handler: (args) => sink.jobStatus?.(String(args?.id ?? '')) ?? 'No disponible.'
+    })
+  ]
+}
+
 /** The parts of a Copilot model this app reads. */
 export interface ModelInfo {
   id: string
@@ -348,8 +401,18 @@ export class CopilotProvider implements BrainProvider {
   /** Every premium count read from the quota (the usage store follows its rises). */
   onQuota?: (used: number, resetsAt?: number) => void
 
-  private seen(snapshot: QuotaSnapshot | undefined | null): void {
+  private lastSeen = new Map<string, number>()
+
+  private seen(snapshot: QuotaSnapshot | undefined | null, source: 'cuenta' | 'sesión'): void {
     if (!snapshot || typeof snapshot.usedRequests !== 'number') return
+    // One line per change, to compare the two sources if the figures look wrong.
+    if (this.lastSeen.get(source) !== snapshot.usedRequests) {
+      this.lastSeen.set(source, snapshot.usedRequests)
+      console.info(
+        `[copilot cuota] ${source}: ${snapshot.usedRequests} de ${snapshot.entitlementRequests ?? '?'}` +
+          ` · reset ${snapshot.resetDateEpochMs ?? snapshot.resetDate ?? '?'}`
+      )
+    }
     const reset =
       typeof snapshot.resetDateEpochMs === 'number'
         ? snapshot.resetDateEpochMs
@@ -372,7 +435,7 @@ export class CopilotProvider implements BrainProvider {
         quotaLogged = true
         console.info('[copilot cuota]', JSON.stringify(snapshot))
       }
-      this.seen(snapshot)
+      this.seen(snapshot, 'cuenta')
       return { ...quotaToLimit(snapshot), plan: 'Copilot' }
     } catch {
       return undefined
@@ -470,12 +533,14 @@ export class CopilotProvider implements BrainProvider {
         agents: solo
           ? {
               // The agent itself is the session: its prompt, tools and model.
-              definitions: [toCopilotAgent(solo, resolveModel(req.config, 'copilot', solo.spec.model))],
+              definitions: [toCopilotAgent(solo, resolveModel(req.config, 'copilot', solo.spec.model), Boolean(sink.startJob))],
               selected: solo.info.id,
               includedBuiltinAgents: []
             }
           : {
-              definitions: req.agents.map((a) => toCopilotAgent(a, resolveModel(req.config, 'copilot', a.spec.model))),
+              definitions: req.agents.map((a) =>
+                toCopilotAgent(a, resolveModel(req.config, 'copilot', a.spec.model), Boolean(sink.startJob))
+              ),
               includedBuiltinAgents: []
             },
         mcp: { servers: Object.fromEntries(Object.entries(req.mcp.servers).map(([n, s]) => [n, toCopilotMcp(s)])) },
@@ -483,18 +548,29 @@ export class CopilotProvider implements BrainProvider {
         events: { streaming: true, onEvent: (event) => translator.handle(event as CopilotEvent) }
       }
       if (!solo) options.systemMessage = { mode: 'append', content: req.systemPrompt }
+      const handlers: NonNullable<CreateSessionOptions['hooks']>['handlers'] = {}
       if (!solo && sink.beforeDelegation) {
         const before = sink.beforeDelegation.bind(sink)
         const ids = new Set(req.agents.map((a) => a.info.id))
         // Automations that must run before an agent gets a job (e.g. git pull).
-        options.hooks = {
-          handlers: {
-            onSubagentStart: async (input) => {
-              if (ids.has(input.agentName)) await before(input.agentName)
-            }
+        handlers.onSubagentStart = async (input) => {
+          if (ids.has(input.agentName)) await before(input.agentName)
+        }
+      }
+      if (sink.startJob) {
+        options.tools = { definitions: jobTools(sink, translator) }
+        const isLong = sink.isLongCommand?.bind(sink)
+        // Long builds and test suites would hold the turn (and the whole app): send them to run_background.
+        if (isLong) {
+          handlers.onPreToolUse = (input) => {
+            if (!SHELL_TOOLS.has(input.toolName)) return undefined
+            const command = (input.toolArgs as { command?: unknown } | undefined)?.command
+            if (typeof command !== 'string' || !isLong(command)) return undefined
+            return { permissionDecision: 'deny', permissionDecisionReason: LONG_COMMAND_REASON }
           }
         }
       }
+      if (Object.keys(handlers).length) options.hooks = { handlers }
       cheap = req.cheap ? await this.freeModel(req.config) : undefined
       // Without a configured brain model, a session that had a cheap turn goes back to the model it had before.
       const normal =
@@ -597,7 +673,7 @@ export class CopilotProvider implements BrainProvider {
         quotaLogged = true
         console.info('[copilot cuota]', JSON.stringify(snapshot))
       }
-      this.seen(snapshot)
+      this.seen(snapshot, 'sesión')
       return snapshot ?? undefined
     } catch {
       return undefined
@@ -618,7 +694,7 @@ export class CopilotProvider implements BrainProvider {
           quotaLogged = true
           console.info('[copilot cuota cuenta]', JSON.stringify(snapshot))
         }
-        this.seen(snapshot)
+        this.seen(snapshot, 'cuenta')
         // Not the same source as the reading before the run: do not use it for the spend.
         if (snapshot) {
           const { limits, available } = quotaToLimit(snapshot)

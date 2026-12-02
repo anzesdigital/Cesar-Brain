@@ -58,6 +58,7 @@ export function thoughtForTool(toolName: string, input: Record<string, unknown>)
     case 'PowerShell':
       return truncate(`Ejecutando: ${str(input.description) || str(input.command)}`)
     case 'mcp__brain-jobs__run_background':
+    case 'run_background':
       return truncate(`En segundo plano: ${str(input.label) || str(input.command)}`)
     default:
       if (toolName.startsWith('mcp__')) {

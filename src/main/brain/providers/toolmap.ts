@@ -38,7 +38,8 @@ export function toCopilotTools(
         out.add('web_fetch')
         break
       case 'Bash':
-        for (const t of [sh, `read_${sh}`, `stop_${sh}`, `list_${sh}`]) out.add(t)
+        // Long commands go to the app's background jobs (registered per session).
+        for (const t of [sh, `read_${sh}`, `stop_${sh}`, `list_${sh}`, 'run_background', 'job_status']) out.add(t)
         break
       default: {
         // An explicit MCP tool: mcp__srv__tool -> srv-tool

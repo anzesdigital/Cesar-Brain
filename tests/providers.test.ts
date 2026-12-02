@@ -205,7 +205,14 @@ describe('tool translation', () => {
       'banco-saldo',
       'gh/*'
     ])
-    expect(toCopilotTools(['Bash'], [], 'win32')).toEqual(['powershell', 'read_powershell', 'stop_powershell', 'list_powershell'])
+    expect(toCopilotTools(['Bash'], [], 'win32')).toEqual([
+      'powershell',
+      'read_powershell',
+      'stop_powershell',
+      'list_powershell',
+      'run_background',
+      'job_status'
+    ])
   })
 
   it('maps Copilot tool calls and permission requests back to canonical names', () => {

@@ -315,7 +315,19 @@ describe('usage', () => {
       ['2026-12-01', 3],
       ['2026-12-02', 35]
     ])
-    // New cycle: the count starts again from zero.
+    // The bug that inflated the days to ~2000: account (538, lagging) and session
+    // (541) readings alternating. A lower reading is old data, not a new cycle.
+    for (let i = 0; i < 4; i++) {
+      await store.observeQuota(538, reset)
+      await store.observeQuota(541, reset)
+    }
+    days = store.snapshot().days
+    expect(days[days.length - 1]).toMatchObject({ date: '2026-12-02', premiumMeasured: 38 })
+    // A reset date already past is a stale reading: it does not start a cycle.
+    await store.observeQuota(530, new Date(2026, 10, 1).getTime())
+    expect(store.snapshot().days.at(-1)?.premiumMeasured).toBe(38)
+
+    // New cycle: the reset date passed and the count dropped; it starts from zero.
     now = new Date(2027, 0, 1, 9)
     await store.observeQuota(4, new Date(2027, 1, 1).getTime())
     days = store.snapshot().days
@@ -323,6 +335,24 @@ describe('usage', () => {
 
     await store.addAudit({ ts: 1, source: 'chat', model: 'gpt-x', estimate: 1, real: 3 })
     expect(store.snapshot().premiumAudit?.[0]).toMatchObject({ model: 'gpt-x', real: 3 })
+  })
+
+  it('drops the day figures inflated by the first quota tracking', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'uso-'))
+    const file = join(dir, 'usage.json')
+    const day = { date: '2026-12-02', runs: 2, costUsd: 0, agents: {}, premiumRequests: 73, premiumMeasured: 2000 }
+    await writeFile(file, JSON.stringify({ days: { [day.date]: day }, limits: [], quota: { used: 541 } }), 'utf8')
+    const store = new UsageStore(file, () => new Date(2026, 11, 2, 12))
+    await store.load()
+    const [d] = store.snapshot().days
+    expect(d.premiumMeasured).toBeUndefined()
+    expect(d.premiumRequests).toBe(73)
+    // Once repaired, figures it measures itself are kept across restarts.
+    await store.observeQuota(541)
+    await store.observeQuota(545)
+    const again = new UsageStore(file, () => new Date(2026, 11, 2, 12))
+    await again.load()
+    expect(again.snapshot().days[0].premiumMeasured).toBe(4)
   })
 
   it('reads the single session of older usage files', async () => {

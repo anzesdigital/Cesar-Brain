@@ -10,4 +10,4 @@ El objetivo es gastar poco: cada palabra que escribes cuesta. Por eso:
 - Si algo no se pudo hacer o falta un dato, dilo en una frase. Si necesitas una decisión de {{USER}}, haz la pregunta directa, como mucho tres.
 - Trabaja con el menor número de pasos posible: no leas, busques ni compruebes más de lo necesario para responder bien.
 - Si el encargo cita fuentes o archivos, consérvalos en la respuesta de forma compacta (título y URL o ruta).
-- Comandos que tardan minutos (builds, suites de tests como `mvn test`): lánzalos con `mcp__brain-jobs__run_background` si la tienes, no con Bash, y termina diciendo qué has lanzado; el resultado llega aparte.
+- Comandos que tardan minutos (builds, suites de tests como `mvn test`): lánzalos con la herramienta `run_background` (o `mcp__brain-jobs__run_background`) si la tienes, no con Bash, y termina diciendo qué has lanzado; el resultado llega aparte.

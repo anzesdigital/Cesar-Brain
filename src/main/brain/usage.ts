@@ -145,7 +145,11 @@ interface UsageData {
   /** Last premium count read from the Copilot quota, and when that cycle resets. */
   quota?: { used: number; resetsAt?: number }
   premiumAudit?: PremiumAudit[]
+  /** Version of the quota tracking that wrote `premiumMeasured` (see load). */
+  quotaTracking?: number
 }
+
+const QUOTA_TRACKING = 2
 
 const KEEP_AUDIT = 100
 
@@ -154,7 +158,7 @@ const KEEP_SESSIONS = 200
 
 /** Usage history kept on disk: tokens per agent per day, plus the last known plan limits. */
 export class UsageStore {
-  private data: UsageData = { days: {}, limits: [] }
+  private data: UsageData = { days: {}, limits: [], quotaTracking: QUOTA_TRACKING }
 
   constructor(
     private file: string,
@@ -168,8 +172,16 @@ export class UsageStore {
       if (parsed.session && !(parsed.session.id in sessions)) sessions[parsed.session.id] = parsed.session.costUsd
       const { session: _legacy, ...rest } = parsed
       this.data = { ...rest, days: parsed.days ?? {}, limits: parsed.limits ?? [], sessions }
+      // Version 1 of the quota tracking counted every lagging reading as a new
+      // cycle and inflated the days: drop those figures and start following again.
+      if ((parsed.quotaTracking ?? 1) < QUOTA_TRACKING) {
+        for (const day of Object.values(this.data.days)) delete day.premiumMeasured
+        delete this.data.quota
+        this.data.quotaTracking = QUOTA_TRACKING
+        await this.save()
+      }
     } catch {
-      this.data = { days: {}, limits: [] }
+      this.data = { days: {}, limits: [], quotaTracking: QUOTA_TRACKING }
     }
   }
 
@@ -180,22 +192,37 @@ export class UsageStore {
   }
 
   /**
-   * A reading of the Copilot premium count. Whatever rose since the previous
-   * reading is added to today, so the days add up to what GitHub counts, even
-   * when it books a charge late. A drop means a new cycle: it counts from zero.
+   * A reading of the Copilot premium count. Whatever rose above the highest
+   * count seen is added to today, so the days add up to what GitHub counts, even
+   * when it books a charge late.
+   *
+   * Readings come from two sources (account and session) and one can lag behind
+   * the other: a lower count is just an old reading and is ignored. The count
+   * only starts again when the cycle's reset date has passed *and* it dropped.
    */
   async observeQuota(used: number, resetsAt?: number): Promise<void> {
+    const now = this.now().getTime()
     const last = this.data.quota
-    this.data.quota = { used, resetsAt }
-    if (last) {
-      const newCycle = used < last.used || (last.resetsAt !== undefined && this.now().getTime() >= last.resetsAt)
-      const rise = newCycle ? used : used - last.used
-      if (rise > 0) {
-        const date = dayKey(this.now())
-        const day = this.data.days[date] ?? { date, runs: 0, costUsd: 0, agents: {} }
-        day.premiumMeasured = (day.premiumMeasured ?? 0) + rise
-        this.data.days[date] = day
-      }
+    // A reset date already in the past is a stale reading, not this cycle's end.
+    const reset = resetsAt !== undefined && resetsAt > now ? resetsAt : last?.resetsAt
+    let rise = 0
+    if (!last) {
+      this.data.quota = { used, resetsAt: reset }
+    } else if (used < last.used && last.resetsAt !== undefined && now >= last.resetsAt) {
+      // New cycle: everything counted so far belongs to it.
+      rise = used
+      this.data.quota = { used, resetsAt: reset }
+    } else if (used > last.used) {
+      rise = used - last.used
+      this.data.quota = { used, resetsAt: reset }
+    } else {
+      this.data.quota = { used: last.used, resetsAt: reset }
+    }
+    if (rise > 0) {
+      const date = dayKey(this.now())
+      const day = this.data.days[date] ?? { date, runs: 0, costUsd: 0, agents: {} }
+      day.premiumMeasured = (day.premiumMeasured ?? 0) + rise
+      this.data.days[date] = day
     }
     await this.save()
   }
