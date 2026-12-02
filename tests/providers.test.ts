@@ -6,7 +6,14 @@ import { brainPrompt } from '../src/main/brain/orchestrator'
 import { ClaudeProvider } from '../src/main/brain/providers/claude'
 import { CopilotProvider } from '../src/main/brain/providers/copilot'
 import { toClaudeAgent, toClaudeMcp } from '../src/main/brain/providers/claude'
-import { CopilotTranslator, quotaToLimit, toCopilotAgent, toCopilotMcp } from '../src/main/brain/providers/copilot'
+import {
+  CopilotTranslator,
+  nextMonthlyReset,
+  quotaToLimit,
+  splitPremium,
+  toCopilotAgent,
+  toCopilotMcp
+} from '../src/main/brain/providers/copilot'
 import { fromCopilotTool, permissionToCanonical, toCopilotTools } from '../src/main/brain/providers/toolmap'
 import type { RunSink } from '../src/main/brain/providers/types'
 import type { AgentRecord } from '../src/main/brain/registry'
@@ -304,15 +311,60 @@ describe('Copilot event translation', () => {
   })
 
   it('reads the premium quota as a limit', () => {
-    expect(quotaToLimit({ isUnlimitedEntitlement: true })).toEqual({ limits: [], available: false })
-    const { limits, available } = quotaToLimit({
-      remainingPercentage: 70,
-      entitlementRequests: 300,
-      usedRequests: 90,
-      resetDate: '2026-12-01T00:00:00Z'
-    })
+    const now = Date.parse('2026-11-20T10:00:00Z')
+    expect(quotaToLimit({ isUnlimitedEntitlement: true }, now)).toEqual({ limits: [], available: false })
+    expect(quotaToLimit({ entitlementRequests: -1 }, now)).toEqual({ limits: [], available: false })
+    const { limits, available } = quotaToLimit(
+      { remainingPercentage: 70, entitlementRequests: 300, usedRequests: 90, resetDate: '2026-12-01T00:00:00Z' },
+      now
+    )
     expect(available).toBe(true)
     expect(limits[0]).toMatchObject({ id: 'premium', percent: 30, resetsAt: Date.parse('2026-12-01T00:00:00Z') })
+    expect(limits[0].resetEstimated).toBeUndefined()
     expect(limits[0].label).toContain('90 de 300')
+  })
+
+  it('works out the percent from the counts, not a stale remaining share', () => {
+    const now = Date.parse('2026-11-20T10:00:00Z')
+    // The bug: used 120 of 300 but remainingPercentage still 100 -> bar at 0 %.
+    const [stale] = quotaToLimit({ remainingPercentage: 100, entitlementRequests: 300, usedRequests: 120 }, now).limits
+    expect(stale.percent).toBe(40)
+    // Without counts, a fraction is read as a share.
+    expect(quotaToLimit({ remainingPercentage: 0.25 }, now).limits[0].percent).toBe(75)
+    // Over the allowance: full bar and the extra in the label.
+    const [over] = quotaToLimit({ entitlementRequests: 300, usedRequests: 310, overage: 10 }, now).limits
+    expect(over.percent).toBe(100)
+    expect(over.label).toContain('300 de 300, +10 extra')
+  })
+
+  it('never keeps a reset date that already passed', () => {
+    const now = Date.parse('2026-11-20T10:00:00Z')
+    const nextFirst = Date.UTC(2026, 11, 1)
+    const past = quotaToLimit({ entitlementRequests: 300, usedRequests: 1, resetDate: '2026-11-01' }, now).limits[0]
+    expect(past).toMatchObject({ resetsAt: nextFirst, resetEstimated: true })
+    const missing = quotaToLimit({ entitlementRequests: 300, usedRequests: 1 }, now).limits[0]
+    expect(missing).toMatchObject({ resetsAt: nextFirst, resetEstimated: true })
+    const session = quotaToLimit({ entitlementRequests: 300, usedRequests: 1, resetDateEpochMs: nextFirst + 5 }, now).limits[0]
+    expect(session).toMatchObject({ resetsAt: nextFirst + 5 })
+    expect(session.resetEstimated).toBeUndefined()
+    // December rolls over to January.
+    expect(nextMonthlyReset(Date.parse('2026-12-31T23:00:00Z'))).toBe(Date.UTC(2027, 0, 1))
+  })
+
+  it('counts premium only for billed calls, per agent', () => {
+    const t = new CopilotTranslator(new Set(['iris']), fakeSink())
+    t.handle({ type: 'assistant.usage', data: { model: 'm', cost: 1 } })
+    // Tool follow-ups are not billed.
+    t.handle({ type: 'assistant.usage', data: { model: 'm', cost: 1, initiator: 'agent' } })
+    t.handle({ type: 'tool.execution_start', data: { toolCallId: 'c1', toolName: 'task', arguments: { agent_type: 'iris' } } })
+    t.handle({ type: 'assistant.usage', agentId: 'inst-1', data: { model: 'm', cost: 0.33, initiator: 'sub-agent' } })
+    expect(t.premium).toBeCloseTo(1.33)
+    expect(t.premiumByAgent).toEqual({ cerebro: 1, iris: 0.33 })
+  })
+
+  it('splits the real spend by the estimate', () => {
+    expect(splitPremium({ cerebro: 1, iris: 1 }, 3, 'cerebro')).toEqual({ cerebro: 1.5, iris: 1.5 })
+    expect(splitPremium({}, 2, 'cerebro')).toEqual({ cerebro: 2 })
+    expect(splitPremium({ cerebro: 1 }, 0, 'cerebro')).toEqual({})
   })
 })

@@ -1845,8 +1845,30 @@ button:disabled {
   cursor: default;
 }
 
+.chart-col {
+  cursor: pointer;
+}
+
 .chart-col-active {
   background: rgba(255, 255, 255, 0.06);
+}
+
+/* Day picked for the breakdown table. */
+.chart-col-selected {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 -3px 0 var(--accent);
+}
+
+.usage-table-all {
+  display: block;
+  margin: 6px 0;
+  font-size: 12px;
+}
+
+.usage-table tfoot th,
+.usage-table tfoot td {
+  border-top: 2px solid var(--line);
+  font-weight: 700;
 }
 
 .chart-stack {

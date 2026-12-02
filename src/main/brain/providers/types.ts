@@ -77,6 +77,8 @@ export interface RunResult {
   sessionCostUsd?: number
   /** Premium requests spent by this run (Copilot). */
   premiumRequests?: number
+  /** The same premium requests split by agent (an estimate by model multiplier). */
+  premiumByAgent?: Record<string, number>
   /** `resumeId` could not be resumed, so the run started fresh with `history`. */
   resumeLost?: boolean
 }

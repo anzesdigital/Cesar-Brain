@@ -240,6 +240,8 @@ export interface UsageDay {
   costUsd: number
   /** Copilot premium requests spent (provider "copilot" only). */
   premiumRequests?: number
+  /** Premium requests by agent id; an estimate that adds up to `premiumRequests`. */
+  premiumByAgent?: Record<string, number>
   /** Tokens per agent id (the brain included). */
   agents: Record<string, TokenCount>
 }
@@ -251,6 +253,8 @@ export interface UsageLimit {
   /** 0–100 */
   percent: number
   resetsAt?: number
+  /** The provider gave no usable reset date; `resetsAt` is worked out (e.g. next 1st of the month). */
+  resetEstimated?: boolean
 }
 
 export interface UsageSnapshot {

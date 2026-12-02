@@ -265,7 +265,8 @@ describe('usage', () => {
     const store = new UsageStore(join(dir, 'usage.json'), () => now)
     const count = { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }
     await store.recordRun({ cerebro: count }, 's1', 0.1)
-    await store.recordRun({ cerebro: count, presupuesto: count }, 's1', 0.25, false, 2)
+    await store.recordRun({ cerebro: count, presupuesto: count }, 's1', 0.25, false, 2, { cerebro: 1.5, presupuesto: 0.5 })
+    await store.recordRun({}, 's1', 0.25, false, 1, { presupuesto: 1 })
     now = new Date(2026, 10, 14, 9)
     await store.recordRun({ cerebro: count }, 's2', 0.05)
 
@@ -273,14 +274,15 @@ describe('usage', () => {
     await reloaded.load()
     const days = reloaded.snapshot().days
     expect(days.map((d) => [d.date, d.runs])).toEqual([
-      ['2026-11-13', 2],
+      ['2026-11-13', 3],
       ['2026-11-14', 1]
     ])
     expect(days[0].costUsd).toBeCloseTo(0.25)
     expect(days[1].costUsd).toBeCloseTo(0.05)
     expect(days[0].agents.cerebro.input).toBe(20)
     expect(days[0].agents.presupuesto.output).toBe(5)
-    expect(days[0].premiumRequests).toBe(2)
+    expect(days[0].premiumRequests).toBe(3)
+    expect(days[0].premiumByAgent).toEqual({ cerebro: 1.5, presupuesto: 1.5 })
     expect(days[1].premiumRequests).toBeUndefined()
 
     // A resumed session seen for the first time only sets the starting point.

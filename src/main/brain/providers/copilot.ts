@@ -24,6 +24,10 @@ import {
 } from './types'
 
 const QUOTA_TIMEOUT_MS = 5000
+/** The quota read before a run must not hold the user's message for long. */
+const QUOTA_BEFORE_TIMEOUT_MS = 3000
+/** Model calls that Copilot bills as a premium request (others are tool follow-ups). */
+const BILLED_INITIATORS = new Set(['', 'sub-agent'])
 
 export function toCopilotMcp(server: McpServer): MCPServerConfig {
   if (server.type !== 'stdio') return { type: server.type, url: server.url, headers: server.headers, tools: ['*'] }
@@ -86,7 +90,10 @@ export class CopilotTranslator {
   private tokens: Record<string, TokenCount> = {}
   private streamId = ''
   private streamText = ''
+  /** Estimated premium requests: model multiplier of each billed call. */
   premium = 0
+  /** The same estimate, per agent. */
+  premiumByAgent: Record<string, number> = {}
   finalText = ''
   error = ''
 
@@ -202,7 +209,12 @@ export class CopilotTranslator {
           cacheWrite: num(d.cacheWriteTokens)
         }
         this.tokens[speaker] = addCount(this.tokens[speaker] ?? emptyCount(), count)
-        this.premium += num(d.cost)
+        // Copilot bills the user's request (times the model multiplier), not each tool follow-up.
+        const cost = num(d.cost)
+        if (cost > 0 && BILLED_INITIATORS.has(str(d.initiator))) {
+          this.premium += cost
+          this.premiumByAgent[speaker] = (this.premiumByAgent[speaker] ?? 0) + cost
+        }
         return
       }
       case 'session.error':
@@ -214,31 +226,84 @@ export class CopilotTranslator {
   }
 }
 
-/** Monthly premium-request quota as a usage limit. */
-export function quotaToLimit(snapshot: {
+/** Premium-request quota as the account or the session reports it. */
+export interface QuotaSnapshot {
   isUnlimitedEntitlement?: boolean
   remainingPercentage?: number
   entitlementRequests?: number
   usedRequests?: number
+  overage?: number
+  /** Account quota: ISO date. */
   resetDate?: string
-}): { limits: UsageLimit[]; available: boolean } {
-  if (snapshot.isUnlimitedEntitlement) return { limits: [], available: false }
-  const percent = Math.min(100, Math.max(0, 100 - num(snapshot.remainingPercentage)))
-  const resetsAt = snapshot.resetDate ? Date.parse(snapshot.resetDate) : NaN
+  /** Session quota: epoch ms. */
+  resetDateEpochMs?: number
+}
+
+/** Copilot's monthly allowance starts again on the 1st at 00:00 UTC. */
+export function nextMonthlyReset(now: number): number {
+  const d = new Date(now)
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)
+}
+
+/** Percent of the allowance used: from the counts when there are any, else from the remaining share. */
+function usedPercent(snapshot: QuotaSnapshot): number {
   const used = num(snapshot.usedRequests)
   const total = num(snapshot.entitlementRequests)
+  if (total > 0) return (used / total) * 100
+  const remaining = num(snapshot.remainingPercentage)
+  // Some builds report a fraction (0.7) instead of a percentage (70).
+  return 100 - (remaining > 0 && remaining <= 1 ? remaining * 100 : remaining)
+}
+
+/** Monthly premium-request quota as a usage limit. */
+export function quotaToLimit(
+  snapshot: QuotaSnapshot,
+  now: number = Date.now()
+): { limits: UsageLimit[]; available: boolean } {
+  if (snapshot.isUnlimitedEntitlement || num(snapshot.entitlementRequests) < 0) return { limits: [], available: false }
+  const percent = Math.min(100, Math.max(0, usedPercent(snapshot)))
+  const reported =
+    typeof snapshot.resetDateEpochMs === 'number'
+      ? snapshot.resetDateEpochMs
+      : snapshot.resetDate
+        ? Date.parse(snapshot.resetDate)
+        : NaN
+  // A missing date, or one already past (an old cycle), would hide the bar: use the next 1st instead.
+  const known = Number.isFinite(reported) && reported > now
+  const resetsAt = known ? reported : nextMonthlyReset(now)
+  const used = num(snapshot.usedRequests)
+  const total = num(snapshot.entitlementRequests)
+  const extra = Math.max(num(snapshot.overage), total > 0 ? used - total : 0)
+  let label = 'Premium requests del mes'
+  if (total) label += ` (${Math.round(Math.min(used, total))} de ${total}${extra > 0 ? `, +${Math.round(extra)} extra` : ''})`
   return {
     available: true,
-    limits: [
-      {
-        id: 'premium',
-        label: total ? `Premium requests del mes (${Math.round(used)} de ${total})` : 'Premium requests del mes',
-        percent,
-        ...(Number.isFinite(resetsAt) ? { resetsAt } : {})
-      }
-    ]
+    limits: [{ id: 'premium', label, percent, resetsAt, ...(known ? {} : { resetEstimated: true }) }]
   }
 }
+
+/**
+ * Spreads a run's premium requests over agents in proportion to the estimate.
+ * Without any estimate, everything goes to `root`.
+ */
+export function splitPremium(estimate: Record<string, number>, total: number, root: string): Record<string, number> {
+  if (total <= 0) return {}
+  const sum = Object.values(estimate).reduce((a, b) => a + b, 0)
+  if (sum <= 0) return { [root]: total }
+  return Object.fromEntries(Object.entries(estimate).map(([id, v]) => [id, (v / sum) * total]))
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
+  let timer: NodeJS.Timeout | undefined
+  return Promise.race([
+    promise,
+    new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ms)
+    })
+  ]).finally(() => clearTimeout(timer))
+}
+
+let quotaLogged = false
 
 export class CopilotProvider implements BrainProvider {
   readonly id = 'copilot' as const
@@ -304,6 +369,8 @@ export class CopilotProvider implements BrainProvider {
     let text = ''
     let failed = false
     let resumeLost = false
+    let before: QuotaSnapshot | undefined
+    let after: QuotaSnapshot | undefined
     try {
       const client = await this.getClient()
       const onRequest: PermissionHandler = async (request) => {
@@ -360,6 +427,8 @@ export class CopilotProvider implements BrainProvider {
       }
       session ??= await client.createSession(options)
       sink.sessionId(session.sessionId)
+      // Read the allowance before the request, to know what this run really spent.
+      before = await this.sessionQuota(session, QUOTA_BEFORE_TIMEOUT_MS)
 
       const active = session
       const finished = new Promise<void>((resolve) => {
@@ -391,42 +460,74 @@ export class CopilotProvider implements BrainProvider {
       } else {
         text = translator.finalText
       }
-      await this.readQuota(client, sink)
+      after = await this.readQuota(client, sink, session)
     } catch (err) {
       failed = true
       text = req.signal.aborted ? 'Detenido.' : `Error: ${(err as Error).message}`
     } finally {
       await session?.disconnect().catch(() => undefined)
     }
+    // The real spend is the change in the allowance (same source before and after);
+    // the per-agent estimate only decides how it is split.
+    const real =
+      before?.usedRequests !== undefined && after?.usedRequests !== undefined && after.usedRequests >= before.usedRequests
+        ? after.usedRequests - before.usedRequests
+        : undefined
+    const premium = real ?? translator.premium
     return {
       text,
       failed,
       tokens: translator.totals(),
       sessionId: session?.sessionId,
-      premiumRequests: translator.premium,
+      premiumRequests: premium,
+      premiumByAgent: splitPremium(translator.premiumByAgent, premium, solo?.info.id ?? BRAIN_ID),
       ...(resumeLost ? { resumeLost } : {})
     }
   }
 
-  /** Reads the premium-request quota; never fails the run. */
-  private async readQuota(client: CopilotClient, sink: RunSink): Promise<void> {
-    let timer: NodeJS.Timeout | undefined
+  /** The session's quota, refreshed from the network; undefined when it cannot be read in time. */
+  private async sessionQuota(session: CopilotSession, ms: number): Promise<QuotaSnapshot | undefined> {
     try {
-      const result = await Promise.race([
-        client.rpc.account.getQuota({}),
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => resolve(undefined), QUOTA_TIMEOUT_MS)
-        })
-      ])
-      const snapshot = result?.quotaSnapshots?.premium_interactions
-      if (!snapshot) return
-      const { limits, available } = quotaToLimit(snapshot)
-      sink.limits(limits, available, 'Copilot')
+      const fresh = await withTimeout(session.rpc.quota.refresh(), ms)
+      const snapshot = fresh?.snapshots?.premium_interactions
+      if (snapshot && !quotaLogged) {
+        quotaLogged = true
+        console.info('[copilot cuota]', JSON.stringify(snapshot))
+      }
+      return snapshot ?? undefined
     } catch {
-      // Experimental call; the panel keeps the last values.
-    } finally {
-      clearTimeout(timer)
+      return undefined
     }
+  }
+
+  /**
+   * Reads the premium-request quota and shows it; never fails the run.
+   * The session's refreshed quota is fresh; the account one may be cached by the CLI.
+   */
+  private async readQuota(client: CopilotClient, sink: RunSink, session?: CopilotSession): Promise<QuotaSnapshot | undefined> {
+    let snapshot: QuotaSnapshot | undefined = session ? await this.sessionQuota(session, QUOTA_TIMEOUT_MS) : undefined
+    if (!snapshot) {
+      try {
+        const result = await withTimeout(client.rpc.account.getQuota({}), QUOTA_TIMEOUT_MS)
+        snapshot = result?.quotaSnapshots?.premium_interactions ?? undefined
+        if (snapshot && !quotaLogged) {
+          quotaLogged = true
+          console.info('[copilot cuota cuenta]', JSON.stringify(snapshot))
+        }
+        // Not the same source as the reading before the run: do not use it for the spend.
+        if (snapshot) {
+          const { limits, available } = quotaToLimit(snapshot)
+          sink.limits(limits, available, 'Copilot')
+        }
+        return undefined
+      } catch {
+        // Experimental call; the panel keeps the last values.
+        return undefined
+      }
+    }
+    const { limits, available } = quotaToLimit(snapshot)
+    sink.limits(limits, available, 'Copilot')
+    return snapshot
   }
 
   async dispose(): Promise<void> {

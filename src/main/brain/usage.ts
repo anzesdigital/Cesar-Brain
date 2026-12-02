@@ -179,20 +179,25 @@ export class UsageStore {
    * as the SDK reports it; only what was added since the previous run counts.
    * A resumed session with no earlier total on record cannot be split, so that
    * run sets the starting point and is charged nothing.
-   * `premiumRequests` is what this run alone spent (Copilot).
+   * `premiumRequests` is what this run alone spent (Copilot); `premiumByAgent` splits it by agent.
    */
   async recordRun(
     agents: Record<string, TokenCount>,
     sessionId?: string,
     sessionCostUsd?: number,
     resumed = false,
-    premiumRequests?: number
+    premiumRequests?: number,
+    premiumByAgent?: Record<string, number>
   ): Promise<void> {
     const date = dayKey(this.now())
     const day = this.data.days[date] ?? { date, runs: 0, costUsd: 0, agents: {} }
     day.runs += 1
     if (typeof premiumRequests === 'number' && premiumRequests > 0) {
       day.premiumRequests = (day.premiumRequests ?? 0) + premiumRequests
+      const byAgent = (day.premiumByAgent ??= {})
+      for (const [agentId, value] of Object.entries(premiumByAgent ?? {})) {
+        if (value > 0) byAgent[agentId] = (byAgent[agentId] ?? 0) + value
+      }
     }
     for (const [agentId, count] of Object.entries(agents)) {
       day.agents[agentId] = addCount(day.agents[agentId] ?? emptyCount(), count)

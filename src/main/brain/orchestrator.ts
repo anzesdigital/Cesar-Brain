@@ -196,7 +196,8 @@ export class BrainOrchestrator {
         result.sessionId,
         result.sessionCostUsd,
         Boolean(resumeId),
-        result.premiumRequests
+        result.premiumRequests,
+        result.premiumByAgent
       )
       this.events.usage(this.config.usage.snapshot())
     } catch (err) {

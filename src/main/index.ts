@@ -347,7 +347,14 @@ async function main(): Promise<void> {
           think,
           progress,
           recordUsage: async (tokens, result) => {
-            await usage.recordRun(tokens, result.sessionId, result.sessionCostUsd, false, result.premiumRequests)
+            await usage.recordRun(
+              tokens,
+              result.sessionId,
+              result.sessionCostUsd,
+              false,
+              result.premiumRequests,
+              result.premiumByAgent
+            )
             send('usage', usage.snapshot())
           }
         },
