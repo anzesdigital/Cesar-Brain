@@ -13,7 +13,8 @@ import {
 } from '@shared/types'
 import type { AppConfig } from '../config'
 import type { McpCatalog } from '../mcp'
-import { brainReposText } from '../repos'
+import { brainReposText, type Repo } from '../repos'
+import { isInside } from './permissions'
 import { fillPlaceholders, rosterText, type AgentRecord } from './registry'
 import { decide, type PermissionGate } from './permissions'
 import { matchRule, resolvePermission, suggestRule } from './rules'
@@ -64,6 +65,50 @@ export interface RunOptions {
 }
 
 const IDLE_DELAY_MS = 3000
+const COMMAND_TOOLS = new Set(['Bash', 'PowerShell'])
+
+/** Normalised path for "does this command mention that folder" checks. */
+function pathKey(p: string): string {
+  return p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+}
+
+/** Configured repos a command works in: its `cwd`, or the repo paths the command line mentions. */
+export function reposOfCommand(command: string, cwd: string | undefined, repos: readonly Repo[]): Repo[] {
+  if (cwd) {
+    const repo = repos.filter((r) => isInside(cwd, r.path)).sort((a, b) => b.path.length - a.path.length)[0]
+    return repo ? [repo] : []
+  }
+  const text = pathKey(command)
+  return repos.filter((r) => text.includes(pathKey(r.path)))
+}
+
+/**
+ * Agents that could run a command instead of the brain: switched on, allowed to
+ * run commands, and given every repo the command works in.
+ */
+export function agentsForCommand(agents: readonly AgentRecord[], repos: readonly Repo[]): AgentRecord[] {
+  return agents.filter((a) => {
+    if (a.info.disabled) return false
+    if (a.spec.tools && !a.spec.tools.includes('Bash')) return false
+    return repos.every((r) => !a.spec.repos || a.spec.repos.includes(r.name))
+  })
+}
+
+/** The brain runs commands itself only when no agent can: otherwise, who to delegate to. */
+export function delegateInstead(
+  command: string,
+  cwd: string | undefined,
+  agents: readonly AgentRecord[],
+  repos: readonly Repo[]
+): string | undefined {
+  const fit = agentsForCommand(agents, reposOfCommand(command, cwd, repos))
+  if (!fit.length) return undefined
+  const names = fit.slice(0, 3).map((a) => `${a.info.name} (${a.info.id})`)
+  return (
+    `Hay agentes que pueden ejecutar esto: ${names.join(', ')}. Delega el encargo en el que corresponda; ` +
+    'tú solo ejecutas comandos cuando ningún agente puede.'
+  )
+}
 
 async function readOptional(file: string): Promise<string> {
   try {
@@ -247,14 +292,14 @@ export class BrainOrchestrator {
     const conversationId = this.sessions.id
     return {
       startJob: async (agentId, job) => {
-        // Delegation rule: the brain hands work to agents, long commands included.
-        if (agentId === BRAIN_ID) {
-          throw new Error(
-            'el Cerebro no ejecuta comandos. Delega el encargo en el agente que corresponda; él lanzará el comando en segundo plano.'
-          )
-        }
         const command = job.command.trim()
         if (!command) throw new Error('Falta el comando.')
+        // Delegation rule: the brain runs a command itself only when no agent can.
+        if (agentId === BRAIN_ID) {
+          const cwdFor = job.cwd ? resolve(this.config.workspaceDir, job.cwd) : this.config.workspaceDir
+          const other = delegateInstead(command, cwdFor, this.activeAgents(), this.config.getConfig().repos)
+          if (other) throw new Error(other)
+        }
         const cwd = job.cwd ? resolve(this.config.workspaceDir, job.cwd) : this.config.workspaceDir
         const isDir = await stat(cwd)
           .then((s) => s.isDirectory())
@@ -316,6 +361,14 @@ export class BrainOrchestrator {
           .catch((err) => console.warn('[uso]', err))
       },
       authorize: async (agentId, tool, input, signal) => {
+        if (agentId === BRAIN_ID && COMMAND_TOOLS.has(tool) && typeof input.command === 'string') {
+          const cwdFor = typeof input.cwd === 'string' ? resolve(this.config.workspaceDir, input.cwd) : undefined
+          const other = delegateInstead(input.command, cwdFor, this.activeAgents(), this.config.getConfig().repos)
+          if (other) {
+            this.think(BRAIN_ID, 'working', 'Mejor se lo paso a un agente…')
+            return other
+          }
+        }
         const repoLimit = agentId === BRAIN_ID ? undefined : this.agentOf(agentId)?.spec.repos
         const decision = decide(tool, input, {
           workspaceDir: this.config.workspaceDir,
@@ -369,6 +422,11 @@ export class BrainOrchestrator {
       }
     }
     this.gate.allowWhere((p) => matchRule(rule, p.agentId, p.toolName, p.input, this.config.workspaceDir))
+  }
+
+  /** Agents the brain may hand work to right now. */
+  private activeAgents(): AgentRecord[] {
+    return this.config.getAgents().filter((a) => !a.info.disabled)
   }
 
   private agentOf(agentId: string): AgentRecord | undefined {
